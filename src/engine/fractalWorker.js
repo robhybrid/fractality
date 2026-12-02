@@ -58,5 +58,13 @@ self.onmessage = (event) => {
     msg.cont = contPack(buf.cont);
     transfer.push(...contTransfer(msg.cont));
   }
+  if (buf.over) {
+    msg.over = buf.over;
+    msg.overExtra = buf.overExtra;
+    msg.overAlpha = buf.overAlpha;
+    msg.overLevel = buf.overLevel;
+    transfer.push(buf.over.buffer, buf.overExtra.buffer, buf.overAlpha.buffer);
+    if (buf.overLevel) transfer.push(buf.overLevel.buffer);
+  }
   self.postMessage(msg, transfer);
 };

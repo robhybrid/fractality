@@ -154,7 +154,43 @@ export function escapeContext(state) {
     extraK: state.extra || 0,
     prog: state.prog || null,
     seedPixel: !!state.seedPixel,
+    overlay: !!state.overlayOn,
   };
+}
+
+function sampleMandel(buf, idx, cx, cy, c) {
+  const { n, bail, power, square } = c;
+  let zx = 0;
+  let zy = 0;
+  for (let i = 0; i < n; i += 1) {
+    let nx;
+    let ny;
+    if (square) {
+      nx = zx * zx - zy * zy + cx;
+      ny = 2 * zx * zy + cy;
+    } else {
+      const r = cpow(zx, zy, power);
+      nx = r[0] + cx;
+      ny = r[1] + cy;
+    }
+    zx = nx;
+    zy = ny;
+    const z2 = zx * zx + zy * zy;
+    if (!Number.isFinite(z2) || z2 > bail) {
+      buf.over[idx] = smoothIter(i, zx, zy, bail, power);
+      buf.overExtra[idx] = 0.5 + 0.5 * Math.sin(Math.atan2(zy, zx) * 2);
+      buf.overAlpha[idx] = 1;
+      return;
+    }
+  }
+  buf.over[idx] = 0;
+  buf.overExtra[idx] = 0;
+  buf.overAlpha[idx] = 0;
+}
+
+function paintWithOverlay(buf, idx, escaped, smooth, stripe, wx, wy, c) {
+  paintEscape(buf, idx, escaped, smooth, stripe);
+  if (c.overlay && buf.over && (c.formula | 0) === 1) sampleMandel(buf, idx, wx, wy, c);
 }
 
 /**
@@ -298,7 +334,7 @@ export function escapePixel(buf, idx, wx, wy, c) {
     }
     const z2 = zx * zx + zy * zy;
     if (z2 > bail) {
-      paintEscape(buf, idx, true, smoothIter(i, zx, zy, bail, c.power), 0.5 + 0.5 * Math.sin(Math.atan2(zy, zx) * 2));
+      paintWithOverlay(buf, idx, true, smoothIter(i, zx, zy, bail, c.power), 0.5 + 0.5 * Math.sin(Math.atan2(zy, zx) * 2), wx, wy, c);
       return;
     }
     if (periodic && (i & 3) === 0) {
@@ -312,7 +348,7 @@ export function escapePixel(buf, idx, wx, wy, c) {
       }
     }
   }
-  paintEscape(buf, idx, false, 0, 0);
+  paintWithOverlay(buf, idx, false, 0, 0, wx, wy, c);
 }
 
 /**
@@ -327,7 +363,16 @@ function fillEscape(buf, state, y0, y1, pixel = escapePixel, c = escapeContext(s
   buf.source = 0;
   // Settled frames use rectangle checking (exact inside the set; exterior bands interpolated to within ~0.02
   // of an iteration). Gradient mode keeps the exterior exact because its stripes are not smooth within a band.
-  const guess = state.guess || (state.soft ? "full" : (state.colorMode | 0) === 2 ? "rect" : "rectx");
+  let guess = state.guess || (state.soft ? "full" : (state.colorMode | 0) === 2 ? "rect" : "rectx");
+  if (state.overlayOn) {
+    guess = "off";
+    const n = buf.iter.length;
+    if (!buf.over || buf.over.length !== n) {
+      buf.over = new Float32Array(n);
+      buf.overExtra = new Float32Array(n);
+      buf.overAlpha = new Uint8Array(n);
+    }
+  }
   const rows = y1 - y0;
   if ((guess === "rect" || guess === "rectx") && rectSafe(state) && rectFill(buf, state, y0, y1, pixel, c, p, rowStart, guess === "rectx")) return;
   if (guess === "off" || guess === "rect" || guess === "rectx" || rows < 3 || w < 3) {
@@ -1318,7 +1363,10 @@ export function shadeLevels(buf) {
   const n = iter.length;
   if (!buf.level || buf.level.length !== n) buf.level = new Uint8Array(n);
   const level = buf.level;
-  if (buf.source === 2 || buf.rgb) return;
+  if (buf.source === 2 || buf.rgb) {
+    if (buf.over) shadeOverlayLevels(buf);
+    return;
+  }
   if (buf.source === 1) {
     for (let i = 0; i < n; i += 1) {
       const v = iter[i];
@@ -1326,6 +1374,7 @@ export function shadeLevels(buf) {
       iter[i] = Math.log(1 + v * 16);
       alpha[i] = 1;
     }
+    if (buf.over) shadeOverlayLevels(buf);
     return;
   }
   for (let i = 0; i < n; i += 1) {
@@ -1343,4 +1392,28 @@ export function shadeLevels(buf) {
     }
     level[i] = el * 16 + m;
   }
+  if (buf.over) shadeOverlayLevels(buf);
+}
+
+function shadeOverlayLevels(buf) {
+  const { w, over, overExtra, overAlpha } = buf;
+  const n = over.length;
+  if (!buf.overLevel || buf.overLevel.length !== n) buf.overLevel = new Uint8Array(n);
+  const level = buf.overLevel;
+  for (let i = 0; i < n; i += 1) {
+    if (!overAlpha[i]) {
+      level[i] = 0;
+      continue;
+    }
+    let m = Math.round((overExtra[i] || 0) * 15);
+    if (m > 15) m = 15;
+    if (m < 0) m = 0;
+    let el = 0;
+    if (i % w < w - 1 && overAlpha[i + 1]) {
+      const e = Math.abs(over[i + 1] - over[i]) * 0.25;
+      el = e >= 1 ? 3 : Math.round(e * 3);
+    }
+    level[i] = el * 16 + m;
+  }
+  buf.overPidxKey = "";
 }

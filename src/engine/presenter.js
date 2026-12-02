@@ -5,7 +5,7 @@ import { applyDistance, paintDistance, storeDistance } from "./distance.js";
 import { contTransfer } from "./deep.js";
 import { DeepReference } from "./deepRef.js";
 import { createBuffer, fillAll, fillRows, shadeLevels, RAY_FOCAL, RAY_ITER_CAP, SHADE_MODES, sceneRadius } from "./kernel.js";
-import { buildLut, interiorColor, paint } from "./shade.js";
+import { blendOverlay, buildLut, interiorColor, paint } from "./shade.js";
 
 function q(n, places) {
   return Math.round(n * 10 ** places);
@@ -26,6 +26,7 @@ function paramKey(s) {
     s.dem ? (s.deKoebe ? 2 : 1) : 0,
     s.frameKey || "",
     s.expr || "",
+    s.overlayOn ? 1 : 0,
     s.deep ? "deep" : "",
     s.family === "ray" ? `${s.camKey}:${s.steps}:${s.rayIters}:${s.shade3d || ""}:${q(s.spherePx || 0, 2)}` : "",
   ].join(":");
@@ -209,7 +210,7 @@ export class Presenter {
   }
 
   gpuEligible(state, h) {
-    if (!this.gpu || state.family !== "escape" || state.formula >= 8) return false;
+    if (!this.gpu || state.family !== "escape" || state.formula >= 8 || state.overlayOn) return false;
     if (state.dem) return false;
     if ((state.iters | 0) > 48) return false;
     return (2 * state.radius) / h > 3e-6;
@@ -315,6 +316,12 @@ export class Presenter {
       out.dist = buf.dist.slice();
       out.lit = buf.lit.slice();
     }
+    if (buf.over) {
+      out.over = buf.over.slice();
+      out.overExtra = buf.overExtra.slice();
+      out.overAlpha = buf.overAlpha.slice();
+      out.overLevel = buf.overLevel?.slice();
+    }
     out.band = new Float32Array(w * h);
     out.cover = new Uint8Array(w * h);
     const job = {
@@ -372,6 +379,20 @@ export class Presenter {
       if (msg.cont?.idx.length) (job.buf.cont ||= []).push({ y0: msg.y0, y1: msg.y1, ...msg.cont });
       if (msg.source !== undefined) job.buf.source = msg.source;
       if (msg.rgb) (job.buf.rgb ||= new Uint32Array(job.buf.w * job.buf.h)).set(msg.rgb, off);
+      if (msg.over) {
+        const b = job.buf;
+        const n = b.iter.length;
+        if (!b.over || b.over.length !== n) {
+          b.over = new Float32Array(n);
+          b.overExtra = new Float32Array(n);
+          b.overAlpha = new Uint8Array(n);
+          b.overLevel = new Uint8Array(n);
+        }
+        b.over.set(msg.over, off);
+        b.overExtra.set(msg.overExtra, off);
+        b.overAlpha.set(msg.overAlpha, off);
+        if (msg.overLevel) b.overLevel.set(msg.overLevel, off);
+      }
     }
     job.remaining -= 1;
     if (job.next < job.chunks.length) this.dispatch(worker, job);
@@ -741,7 +762,8 @@ export class Presenter {
     const phase = state.phase || 0;
     const shown = this.shown;
     const phaseStep = Math.floor((phase - Math.floor(phase)) * 1024);
-    const key = `${shown.serial}:${lutKey}:${phaseStep}:${q(state.density, 5)}:${state.colorInterior ? 1 : 0}:${state.colorMode | 0}:${state.deShade || ""}`;
+    const overlayKey = shown.buf.over && (state.overlay || 0) > 0 && state.overlayBlend && state.overlayBlend !== "off" ? `${state.overlayBlend}:${q(state.overlay, 3)}` : "";
+    const key = `${shown.serial}:${lutKey}:${phaseStep}:${q(state.density, 5)}:${state.colorInterior ? 1 : 0}:${state.colorMode | 0}:${state.deShade || ""}:${overlayKey}`;
     if (key === this.paintKey) return;
     this.paintKey = key;
     const interior = interiorColor(this.lutPal, phase, state.colorInterior, gain);
@@ -749,6 +771,7 @@ export class Presenter {
     if (state.deShade === "distance" && shown.buf.dist) paintDistance(shown.buf, this.out32, this.lut, phase, density, interior);
     else {
       paint(shown.buf, this.out32, this.lut, phase, density, interior, state.colorMode | 0, shown.state?.iters || state.iters || 100);
+      if (overlayKey) blendOverlay(shown.buf, this.out32, this.lut, phase, density, interior, state.colorMode | 0, shown.state?.iters || state.iters || 100, state.overlay, state.overlayBlend);
       if (state.deShade && shown.buf.dist) applyDistance(shown.buf, this.out32, interior);
     }
     this.sctx.putImageData(this.image, 0, 0);
@@ -777,7 +800,8 @@ export class Presenter {
   draw(state, W, H) {
     if (!this.shown) return;
     const m = this.viewTransform(state, W, H);
-    if (this.glp && this.drawGl(state, W, H, m)) return;
+    const overlay = (state.overlay || 0) > 0 && state.overlayBlend && state.overlayBlend !== "off" && this.shown?.buf.over;
+    if (!overlay && this.glp && this.drawGl(state, W, H, m)) return;
     this.colorize(state);
     const ctx = this.ctx;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -872,7 +896,7 @@ export class Presenter {
    * reference orbit, down to radius 1e-28 before f32 deltas underflow.
    */
   wgpuEligible(s) {
-    if (s.family !== "escape" || (s.formula | 0) >= 8 || s.dem) return false;
+    if (s.family !== "escape" || (s.formula | 0) >= 8 || s.dem || s.overlayOn) return false;
     const px = (2 * s.radius) / Math.max(1, s.h);
     if (!s.deep && px > 2e-6) return true;
     if ((s.formula | 0) !== 0 || Math.abs((s.power || 2) - 2) > 1e-3) return false;

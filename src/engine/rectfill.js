@@ -130,6 +130,7 @@ function coons(buf, off, w, x0, ly0, x1, ly1, done) {
 
 /** Formulas whose sets are full, so an all-inside border proves the inside. */
 export function rectSafe(state) {
+  if (state.overlayOn) return false;
   const f = state.formula | 0;
   const p = state.power || 2;
   if (Math.abs(p - Math.round(p)) > 1e-6 || p < 2) return false;

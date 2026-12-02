@@ -137,6 +137,37 @@ test("pointer expression escapes like a Julia set", () => {
   assert.ok(Math.abs(buf.iter[0] - julia.iter[0]) < 1e-6);
 });
 
+test("julia overlay keeps a mandelbrot channel", () => {
+  const buf = createBuffer(36, 24);
+  fillAll(buf, {
+    family: "escape",
+    formula: 1,
+    cx: -0.5,
+    cy: 0,
+    radius: 1.6,
+    rotation: 0,
+    power: 2,
+    bailout: 64,
+    iters: 48,
+    w: 36,
+    h: 24,
+    juliaRe: -0.8,
+    juliaIm: 0.156,
+    overlayOn: true,
+    skipInterior: true,
+  });
+  assert.ok(buf.over);
+  let lake = 0;
+  let escaped = 0;
+  for (let i = 0; i < buf.overAlpha.length; i += 1) {
+    if (buf.overAlpha[i]) escaped += 1;
+    else lake += 1;
+  }
+  assert.ok(lake > 8, `expected mandelbrot interior, got ${lake}`);
+  assert.ok(escaped > 8, `expected mandelbrot exterior, got ${escaped}`);
+  assert.ok(buf.alpha.some((a) => a === 1));
+});
+
 test("formula 17 paints escape bands", () => {
   const buf = createBuffer(48, 32);
   const state = {

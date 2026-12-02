@@ -189,6 +189,51 @@ export function indexFor(buf, mode, density, maxIter) {
  * Color modes: 0 solid band per iteration, 1 bands blended smoothly, 2 gradient
  * with stripes and edges, 3 exponential cyclic, 4 histogram.
  */
+const BLEND = {
+  over: (_a, b) => b,
+  screen: (a, b) => 255 - ((255 - a) * (255 - b)) / 255,
+  multiply: (a, b) => (a * b) / 255,
+  add: (a, b) => Math.min(255, a + b),
+  difference: (a, b) => Math.abs(a - b),
+};
+
+/** Blend a second escape channel (the Mandelbrot overlay) onto a painted frame. */
+export function blendOverlay(buf, out32, lut, phase, density, interior, mode, maxIter, amount, blend) {
+  const mix = BLEND[blend];
+  if (!buf.over || !(amount > 0) || !mix) return;
+  const key = `${mode}:${density}:${maxIter}:over`;
+  let pidx = buf.overPidx;
+  if (!pidx || buf.overPidxKey !== key) {
+    pidx = indexFor(
+      { iter: buf.over, extra: buf.overExtra, alpha: buf.overAlpha, level: buf.overLevel, source: 0, w: buf.w },
+      mode,
+      density,
+      maxIter,
+    );
+    buf.overPidx = pidx;
+    buf.overPidxKey = key;
+  }
+  const t = amount > 1 ? 1 : amount;
+  const ph = ((phase - Math.floor(phase)) * LUT_SIZE) | 0;
+  const mask = LUT_SIZE - 1;
+  const rows = ~mask;
+  for (let i = 0; i < pidx.length; i += 1) {
+    const v = pidx[i];
+    const mandel = v === INTERIOR ? interior : lut[(v & rows) | ((v + ph) & mask)];
+    const julia = out32[i];
+    const jr = julia & 255;
+    const jg = (julia >>> 8) & 255;
+    const jb = (julia >>> 16) & 255;
+    const mr = mandel & 255;
+    const mg = (mandel >>> 8) & 255;
+    const mb = (mandel >>> 16) & 255;
+    const r = jr + (mix(jr, mr) - jr) * t;
+    const g = jg + (mix(jg, mg) - jg) * t;
+    const b = jb + (mix(jb, mb) - jb) * t;
+    out32[i] = (0xff000000 | ((b | 0) << 16) | ((g | 0) << 8) | (r | 0)) >>> 0;
+  }
+}
+
 export function paint(buf, out32, lut, phase, density, interior, mode = 0, maxIter = 100) {
   if (buf.rgb) {
     const { rgb, alpha } = buf;

@@ -66,6 +66,8 @@ class Engine {
     this.shade3d = "lit";
     this.colorInterior = false;
     this.deRelief = false;
+    this.overlay = 0.45;
+    this.overlayBlend = "off";
     this.autoIter = true;
     this.iterBias = 48;
     this.breathe = false;
@@ -369,6 +371,7 @@ class Engine {
     this.algorithm = FRACTALS[next].algorithm;
     this.algorithmOk = true;
     this.presetCursor = 0;
+    this.syncMode();
     this.publish(true);
   }
 
@@ -450,11 +453,49 @@ class Engine {
       if (spec.home) this.applyHome(this.customFractal, !spec.keepPower);
     }
     this.refreshFrame(this.customFractal);
+    this.syncMode();
     this.dirty = true;
     this.publish(true);
   }
 
+  controlsFor(f = this.fractal) {
+    const formula = f.formula | 0;
+    const escape = f.family === "escape";
+    const ray = f.family === "ray";
+    return {
+      power: escape || ray,
+      iterations: escape || ray,
+      rotation: !ray,
+      bailout: escape,
+      julia: !!(Array.isArray(f.julia) || f.readsXY),
+      distance: escape && formula <= 6,
+      overlay: escape && formula === 1,
+    };
+  }
+
+  modeList() {
+    const c = this.controlsFor();
+    return MODES.filter((mode) => {
+      if (mode.id === "julia") return c.julia;
+      if (mode.id === "power") return c.power;
+      if (mode.id === "bail") return c.bailout;
+      if (mode.id === "rotate") return c.rotation;
+      if (mode.id === "iters") return c.iterations;
+      return true;
+    });
+  }
+
+  syncMode() {
+    if (!this.modeList().some((mode) => mode.id === this.mode)) this.mode = "zoom";
+  }
+
+  overlayOn() {
+    const f = this.fractal;
+    return f.family === "escape" && (f.formula | 0) === 1 && this.overlayBlend !== "off" && this.overlay > 0 && !this.anchor;
+  }
+
   setMode(id) {
+    if (!this.modeList().some((mode) => mode.id === id)) return;
     this.mode = id;
     this.publish(true);
   }
@@ -1075,6 +1116,9 @@ class Engine {
       prog: this.fractal.prog || null,
       seedPixel: !!this.fractal.seedPixel,
       expr: (this.fractal.formula | 0) === 18 ? this.algorithm : "",
+      overlayOn: this.overlayOn(),
+      overlay: this.overlay,
+      overlayBlend: this.overlayBlend,
       iters,
       steps: ray ? ray.steps : BUDGET.defaultSteps,
       rayIters: ray ? ray.iters : 0,
@@ -1301,9 +1345,11 @@ class Engine {
       juliaRe: this.juliaReT,
       juliaIm: this.juliaImT,
       extra: this.extraT,
-      usesJulia: !!(Array.isArray(f.julia) || f.readsXY),
+      usesJulia: this.controlsFor(f).julia,
       pointerLabel: f.readsXY && !Array.isArray(f.julia) ? "Pointer" : "Julia constant",
-      canPickJulia: f.id === "mandelbrot",
+      controls: this.controlsFor(f),
+      overlay: this.overlay,
+      overlayBlend: this.overlayBlend,
       extraLabel: f.extraLabel || null,
       extraRange: f.extraRange || [-2, 2],
       animatePalette: this.animatePalette,
@@ -1398,8 +1444,9 @@ class Engine {
     }
     if (key === "Tab") {
       event.preventDefault();
-      const i = MODES.findIndex((item) => item.id === this.mode);
-      this.setMode(MODES[(i + (event.shiftKey ? -1 : 1) + MODES.length) % MODES.length].id);
+      const modes = this.modeList();
+      const i = Math.max(0, modes.findIndex((item) => item.id === this.mode));
+      this.setMode(modes[(i + (event.shiftKey ? -1 : 1) + modes.length) % modes.length].id);
       return;
     }
     if (key === "Escape") {
@@ -1409,7 +1456,7 @@ class Engine {
     }
     const modeKey = MODES.find((item) => item.key.toLowerCase() === key.toLowerCase() && key.length === 1 && !event.metaKey && !event.ctrlKey);
     if (modeKey && ["z", "x", "v", "c", "p", "g", "t", "b", "i", "o"].includes(key.toLowerCase())) {
-      this.setMode(modeKey.id);
+      if (this.modeList().some((mode) => mode.id === modeKey.id)) this.setMode(modeKey.id);
       return;
     }
     if (key === "[") this.setFractal(this.fractalIndex - 1);
@@ -1545,6 +1592,22 @@ class Engine {
   setJulia(re, im) {
     this.juliaReT = re;
     this.juliaImT = im;
+    this.publish(true);
+  }
+
+  setOverlay(value) {
+    const prev = this.overlayOn();
+    this.overlay = clamp(value, 0, 1);
+    if (this.overlay > 0 && this.overlayBlend === "off") this.overlayBlend = "over";
+    if (this.overlayOn() !== prev) this.dirty = true;
+    this.publish(true);
+  }
+
+  setOverlayBlend(id) {
+    const prev = this.overlayOn();
+    this.overlayBlend = id;
+    if (id !== "off" && this.overlay <= 0) this.overlay = 0.45;
+    if (this.overlayOn() !== prev) this.dirty = true;
     this.publish(true);
   }
 

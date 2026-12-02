@@ -118,6 +118,44 @@ const coarse = () => typeof window !== "undefined" && !!window.matchMedia?.("(po
 const mobileChrome = () =>
   typeof window !== "undefined" && !!window.matchMedia?.("(pointer: coarse), (max-width: 700px)").matches;
 
+const OVERLAY_BLENDS = [
+  ["off", "Off"],
+  ["over", "Over"],
+  ["screen", "Screen"],
+  ["multiply", "Multiply"],
+  ["add", "Add"],
+  ["difference", "Difference"],
+];
+
+function OverlayField({ snap, engine }) {
+  const off = snap.overlayBlend === "off";
+  return (
+    <label className="field">
+      Mandelbrot overlay
+      <div className="overlay">
+        <select aria-label="Mandelbrot blend" value={snap.overlayBlend} onChange={(event) => engine.setOverlayBlend(event.target.value)}>
+          {OVERLAY_BLENDS.map(([id, label]) => (
+            <option key={id} value={id}>
+              {label}
+            </option>
+          ))}
+        </select>
+        <input
+          type="range"
+          min="0"
+          max="1"
+          step="0.01"
+          aria-label="Mandelbrot opacity"
+          value={off ? 0 : snap.overlay}
+          disabled={snap.overlayBlend === "off"}
+          onChange={(event) => engine.setOverlay(Number(event.target.value))}
+        />
+        <b>{off ? "Off" : `${Math.round((snap.overlay || 0) * 100)}%`}</b>
+      </div>
+    </label>
+  );
+}
+
 function TouchHelp() {
   return (
     <ul className="keys touch-keys">
@@ -255,7 +293,16 @@ export function Controls({ snap, engine }) {
           </div>
 
           <div className="modes">
-            {snap.modes.filter((mode) => mode.id !== "julia" || snap.usesJulia || snap.canPickJulia).map((mode) => (
+            {snap.modes.filter((mode) => {
+              const c = snap.controls;
+              if (!c) return true;
+              if (mode.id === "julia") return c.julia;
+              if (mode.id === "power") return c.power;
+              if (mode.id === "bail") return c.bailout;
+              if (mode.id === "rotate") return c.rotation;
+              if (mode.id === "iters") return c.iterations;
+              return true;
+            }).map((mode) => (
               <button
                 key={mode.id}
                 type="button"
@@ -286,8 +333,8 @@ export function Controls({ snap, engine }) {
                 : `${snap.modeBlurb}. Right-click zooms out. Wheel changes palette speed.`}
           </p>
 
-          <Slider label="Power" min={snap.powerMin ?? 1} max={10} step={0.01} value={snap.power} onChange={(v) => engine.setPower(v)} />
-          {snap.autoIter ? (
+          {snap.controls?.power ? <Slider label="Power" min={snap.powerMin ?? 1} max={10} step={0.01} value={snap.power} onChange={(v) => engine.setPower(v)} /> : null}
+          {snap.controls?.iterations === false ? null : snap.autoIter ? (
             <Slider
               label="Iterations"
               min={-2}
@@ -308,15 +355,18 @@ export function Controls({ snap, engine }) {
               onChange={(v) => engine.setIterBias(Math.round(2 ** v))}
             />
           )}
-          <label className="check">
-            <input type="checkbox" checked={snap.autoIter} onChange={(event) => engine.setAutoIter(event.target.checked)} />
-            Auto iterations, rising with zoom (slider scales them)
-          </label>
+          {snap.controls?.iterations === false ? null : (
+            <label className="check">
+              <input type="checkbox" checked={snap.autoIter} onChange={(event) => engine.setAutoIter(event.target.checked)} />
+              Auto iterations, rising with zoom (slider scales them)
+            </label>
+          )}
           <Slider label="Palette speed" min={-2} max={2} step={0.01} value={snap.paletteSpeed} onChange={(v) => engine.setPaletteSpeed(v)} />
           <Slider label="Color density" min={0.004} max={0.2} step={0.001} value={snap.density} onChange={(v) => engine.setDensity(v)} />
-          <Slider label="Rotation" min={-3.14} max={3.14} step={0.01} value={snap.rotation} onChange={(v) => engine.setRotation(v)} />
-          <Slider label="Bailout" min={4} max={512} step={1} value={snap.bailout} format={(v) => String(Math.round(v))} onChange={(v) => engine.setBailout(v)} />
+          {snap.controls?.rotation === false ? null : <Slider label="Rotation" min={-3.14} max={3.14} step={0.01} value={snap.rotation} onChange={(v) => engine.setRotation(v)} />}
+          {snap.controls?.bailout === false ? null : <Slider label="Bailout" min={4} max={512} step={1} value={snap.bailout} format={(v) => String(Math.round(v))} onChange={(v) => engine.setBailout(v)} />}
           {snap.usesJulia ? <JuliaPad snap={snap} engine={engine} /> : null}
+          {snap.controls?.overlay ? <OverlayField snap={snap} engine={engine} /> : null}
           {snap.extraLabel ? (
             <Slider label={snap.extraLabel} min={snap.extraRange[0]} max={snap.extraRange[1]} step={0.01} value={snap.extra} onChange={(v) => engine.setExtra(v)} />
           ) : null}
@@ -345,10 +395,12 @@ export function Controls({ snap, engine }) {
               </select>
             </label>
           )}
-          <label className="check">
-            <input type="checkbox" checked={!!snap.deRelief} onChange={(event) => engine.setDeRelief(event.target.checked)} />
-            Distance relief: 3D light and boundary filaments on any mode
-          </label>
+          {snap.controls?.distance === false ? null : (
+            <label className="check">
+              <input type="checkbox" checked={!!snap.deRelief} onChange={(event) => engine.setDeRelief(event.target.checked)} />
+              Distance relief: 3D light and boundary filaments on any mode
+            </label>
+          )}
           <div className="chips">
             {snap.palettes.map((item) => (
               <button key={item.name} type="button" className={item.index === snap.paletteIndex ? "on" : ""} onClick={() => engine.setPalette(item.index)}>
