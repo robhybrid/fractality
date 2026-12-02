@@ -1,3 +1,4 @@
+import { CUSTOM_FORMULA, stepExpr } from "../expr.js";
 import { demSupported, fillDistance } from "./distance.js";
 import { rectFill, rectSafe } from "./rectfill.js";
 import { frameInfo, GASKET, REACH, SPAN } from "./frames.js";
@@ -151,6 +152,8 @@ export function escapeContext(state) {
     jx: state.juliaRe || 0,
     jy: state.juliaIm || 0,
     extraK: state.extra || 0,
+    prog: state.prog || null,
+    seedPixel: !!state.seedPixel,
   };
 }
 
@@ -159,12 +162,63 @@ export function escapeContext(state) {
  * skipped outright; other interior points stop as soon as the orbit repeats
  * (Brent's cycle check: compare against a point saved at powers of two).
  */
+function escapeCustom(buf, idx, wx, wy, c) {
+  if (!c.prog) {
+    paintEscape(buf, idx, false, 0, 0);
+    return;
+  }
+  let zx;
+  let zy;
+  let cx;
+  let cy;
+  if (c.seedPixel) {
+    zx = wx;
+    zy = wy;
+    cx = c.jx;
+    cy = c.jy;
+  } else {
+    zx = 0;
+    zy = 0;
+    cx = wx;
+    cy = wy;
+  }
+  const { n, bail, periodic, tol2, power, prog } = c;
+  let saveX = zx;
+  let saveY = zy;
+  let checkpoint = 16;
+  for (let i = 0; i < n; i += 1) {
+    const next = stepExpr(prog, zx, zy, cx, cy, c.jx, c.jy, power);
+    zx = next[0];
+    zy = next[1];
+    const z2 = zx * zx + zy * zy;
+    if (!Number.isFinite(z2) || z2 > bail) {
+      paintEscape(buf, idx, true, smoothIter(i, zx, zy, bail, power), 0.5 + 0.5 * Math.sin(Math.atan2(zy, zx) * 2));
+      return;
+    }
+    if (periodic && (i & 3) === 0) {
+      const dx = zx - saveX;
+      const dy = zy - saveY;
+      if (dx * dx + dy * dy < tol2) break;
+      if (i === checkpoint) {
+        saveX = zx;
+        saveY = zy;
+        checkpoint *= 2;
+      }
+    }
+  }
+  paintEscape(buf, idx, false, 0, 0);
+}
+
 export function escapePixel(buf, idx, wx, wy, c) {
   let cx;
   let cy;
   let zx;
   let zy;
   const formula = c.formula | 0;
+  if (formula === CUSTOM_FORMULA) {
+    escapeCustom(buf, idx, wx, wy, c);
+    return;
+  }
   if (c.julia) {
     cx = c.jx;
     cy = c.jy;

@@ -42,6 +42,101 @@ test("cpowc matches real powers on the real line", () => {
   assert.ok(Math.abs(im) < 1e-9);
 });
 
+test("custom expressions compile z, c, x, and y", () => {
+  const mandel = parseAlgorithm("z*z+c", FRACTALS);
+  assert.equal(mandel.formula, 18);
+  assert.equal(mandel.seedPixel, false);
+  assert.equal(mandel.readsXY, false);
+
+  const julia = parseAlgorithm("z^2 + x + i*y", FRACTALS);
+  assert.equal(julia.formula, 18);
+  assert.equal(julia.seedPixel, true);
+  assert.equal(julia.readsXY, true);
+
+  const trig = parseAlgorithm("sin(z) + c", FRACTALS);
+  assert.equal(trig.formula, 18);
+  assert.equal(trig.readsXY, false);
+
+  assert.equal(parseAlgorithm("z+", FRACTALS), null);
+  assert.equal(parseAlgorithm("foo(z)", FRACTALS), null);
+
+  const star = parseAlgorithm("z**2+c", FRACTALS);
+  assert.equal(star.formula, 0);
+  assert.equal(star.id, "mandelbrot");
+});
+
+test("z*z+c matches the Mandelbrot set", () => {
+  const spec = parseAlgorithm("z*z+c", FRACTALS);
+  const outside = createBuffer(1, 1);
+  const inside = createBuffer(1, 1);
+  const base = {
+    family: "escape",
+    formula: 18,
+    prog: spec.prog,
+    seedPixel: false,
+    radius: 1,
+    rotation: 0,
+    power: 2,
+    bailout: 64,
+    iters: 40,
+    w: 1,
+    h: 1,
+    juliaRe: 0,
+    juliaIm: 0,
+  };
+  fillAll(outside, { ...base, cx: 1, cy: 1 });
+  fillAll(inside, { ...base, cx: -0.5, cy: 0 });
+  assert.equal(outside.alpha[0], 1);
+  assert.equal(inside.alpha[0], 0);
+
+  const classic = createBuffer(1, 1);
+  fillAll(classic, { ...base, formula: 0, prog: null, cx: 0.3, cy: 0.5 });
+  const custom = createBuffer(1, 1);
+  fillAll(custom, { ...base, cx: 0.3, cy: 0.5 });
+  assert.equal(custom.alpha[0], classic.alpha[0]);
+  assert.ok(Math.abs(custom.iter[0] - classic.iter[0]) < 1e-6);
+});
+
+test("pointer expression escapes like a Julia set", () => {
+  const spec = parseAlgorithm("z^2+x+iy", FRACTALS);
+  const buf = createBuffer(1, 1);
+  fillAll(buf, {
+    family: "escape",
+    formula: 18,
+    prog: spec.prog,
+    seedPixel: true,
+    cx: 0,
+    cy: 0,
+    radius: 1,
+    rotation: 0,
+    power: 2,
+    bailout: 64,
+    iters: 32,
+    w: 1,
+    h: 1,
+    juliaRe: -0.8,
+    juliaIm: 0.156,
+  });
+  const julia = createBuffer(1, 1);
+  fillAll(julia, {
+    family: "escape",
+    formula: 1,
+    cx: 0,
+    cy: 0,
+    radius: 1,
+    rotation: 0,
+    power: 2,
+    bailout: 64,
+    iters: 32,
+    w: 1,
+    h: 1,
+    juliaRe: -0.8,
+    juliaIm: 0.156,
+  });
+  assert.equal(buf.alpha[0], julia.alpha[0]);
+  assert.ok(Math.abs(buf.iter[0] - julia.iter[0]) < 1e-6);
+});
+
 test("formula 17 paints escape bands", () => {
   const buf = createBuffer(48, 32);
   const state = {

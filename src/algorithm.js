@@ -1,15 +1,12 @@
 /**
  * Fractal algorithm strings shown in the Custom expression field.
- * Known presets match exactly (after normalize); a few patterns also compile.
+ * Known presets match exactly (after normalize). Anything else is compiled
+ * as a complex expression in z, c, x, and y.
  */
 
-export function normalizeAlgo(text) {
-  return String(text || "")
-    .toLowerCase()
-    .replace(/\s+/g, "")
-    .replace(/×/g, "*")
-    .replace(/·/g, "*");
-}
+import { compileExpr, CUSTOM_FORMULA, normalizeAlgo } from "./expr.js";
+
+export { normalizeAlgo };
 
 function fromFractal(fractal) {
   return {
@@ -94,5 +91,20 @@ export function parseAlgorithm(raw, fractals, current = null) {
     };
   }
 
-  return null;
+  const compiled = compileExpr(raw);
+  if (!compiled) return null;
+  return {
+    id: "custom",
+    name: "Custom",
+    family: "escape",
+    formula: CUSTOM_FORMULA,
+    power: 2,
+    bail: 64,
+    keepPower: true,
+    home: compiled.seedPixel ? { x: 0, y: 0, r: 1.7, rot: 0 } : { x: -0.55, y: 0, r: 1.6, rot: 0 },
+    algorithm: raw.trim(),
+    prog: compiled.prog,
+    seedPixel: compiled.seedPixel,
+    readsXY: compiled.readsXY,
+  };
 }

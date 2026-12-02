@@ -17,7 +17,7 @@ export function antialiasEligible(state) {
 function sampler(state) {
   const one = createBuffer(1, 1);
   const formula = state.formula | 0;
-  if (state.family === "escape" && (formula < 8 || formula === 17)) {
+  if (state.family === "escape" && (formula < 8 || formula === 17 || formula === 18)) {
     const c = escapeContext(state);
     return (wx, wy) => {
       escapePixel(one, 0, wx, wy, c);

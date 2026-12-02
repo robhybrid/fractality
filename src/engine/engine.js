@@ -411,13 +411,17 @@ class Engine {
     this.algorithmOk = true;
     const prevFamily = this.fractal.family;
     const prevFormula = this.fractal.formula;
+    const prevSeed = !!this.fractal.seedPixel;
     this.customFractal = {
       ...this.customFractal,
       ...spec,
       name: "Custom",
       id: "custom",
       algorithm: text.trim() || spec.algorithm,
-      julia: spec.julia,
+      julia: Array.isArray(spec.julia) ? spec.julia : undefined,
+      readsXY: !!spec.readsXY,
+      prog: spec.prog || null,
+      seedPixel: !!spec.seedPixel,
       extra: spec.extra,
       extraLabel: spec.extraLabel,
       extraRange: spec.extraRange,
@@ -432,7 +436,7 @@ class Engine {
       this.bailout = spec.bail;
       this.bailT = spec.bail;
     }
-    if (spec.julia) {
+    if (Array.isArray(spec.julia)) {
       this.juliaRe = spec.julia[0];
       this.juliaIm = spec.julia[1];
       this.juliaReT = spec.julia[0];
@@ -442,7 +446,7 @@ class Engine {
       this.extra = spec.extra;
       this.extraT = spec.extra;
     }
-    if (spec.family !== prevFamily || spec.formula !== prevFormula) {
+    if (spec.family !== prevFamily || spec.formula !== prevFormula || !!spec.seedPixel !== prevSeed) {
       if (spec.home) this.applyHome(this.customFractal, !spec.keepPower);
     }
     this.refreshFrame(this.customFractal);
@@ -1068,6 +1072,9 @@ class Engine {
       juliaRe: this.juliaRe,
       juliaIm: this.juliaIm,
       extra: this.extra,
+      prog: this.fractal.prog || null,
+      seedPixel: !!this.fractal.seedPixel,
+      expr: (this.fractal.formula | 0) === 18 ? this.algorithm : "",
       iters,
       steps: ray ? ray.steps : BUDGET.defaultSteps,
       rayIters: ray ? ray.iters : 0,
@@ -1294,7 +1301,8 @@ class Engine {
       juliaRe: this.juliaReT,
       juliaIm: this.juliaImT,
       extra: this.extraT,
-      usesJulia: !!f.julia,
+      usesJulia: !!(Array.isArray(f.julia) || f.readsXY),
+      pointerLabel: f.readsXY && !Array.isArray(f.julia) ? "Pointer" : "Julia constant",
       canPickJulia: f.id === "mandelbrot",
       extraLabel: f.extraLabel || null,
       extraRange: f.extraRange || [-2, 2],

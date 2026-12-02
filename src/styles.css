@@ -109,6 +109,7 @@ h1 { margin: 2px 0 0; font-size: 26px; font-weight: 620; letter-spacing: -0.03em
   color: var(--ink);
 }
 .algo-row .algo.bad { border-color: var(--hot); }
+.algo-hint { display: block; margin-top: 4px; font-size: 11px; line-height: 1.35; color: var(--muted); }
 .algo-row .algo-back {
   flex: none;
   width: 40px;

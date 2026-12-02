@@ -85,7 +85,7 @@ function JuliaPad({ snap, engine }) {
   return (
     <div className="julia">
       <span>
-        Julia constant <kbd>C</kbd>
+        {snap.pointerLabel || "Julia constant"} <kbd>C</kbd>
         <b>
           {re.toFixed(4)} {im < 0 ? "−" : "+"} {Math.abs(im).toFixed(4)}i
         </b>
@@ -207,6 +207,7 @@ export function Controls({ snap, engine }) {
                   autoCorrect="off"
                   autoComplete="off"
                   aria-label="Custom fractal algorithm"
+                  placeholder="z^2 + c"
                   onChange={(event) => engine.setAlgorithm(event.target.value)}
                   onKeyDown={(event) => {
                     if (event.key === "Escape") {
@@ -219,6 +220,7 @@ export function Controls({ snap, engine }) {
                   ✕
                 </button>
               </div>
+              <span className="algo-hint">z and c, or x and y for the pointer. sin cos exp log sqrt conj re im abs</span>
             </label>
           ) : (
             <label className="field">

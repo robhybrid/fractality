@@ -25,6 +25,7 @@ function paramKey(s) {
     s.skipInterior ? 1 : 0,
     s.dem ? (s.deKoebe ? 2 : 1) : 0,
     s.frameKey || "",
+    s.expr || "",
     s.deep ? "deep" : "",
     s.family === "ray" ? `${s.camKey}:${s.steps}:${s.rayIters}:${s.shade3d || ""}:${q(s.spherePx || 0, 2)}` : "",
   ].join(":");
