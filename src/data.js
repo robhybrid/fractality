@@ -105,11 +105,47 @@ export const PRESETS = {
     { name: "Jump The Crater", yaw: 2.0, pitch: 0.42, dist: 5.2, power: 1.8, julia: [-0.12, 0.5], shift: [-2.12, -2.75, 0.49], orbitColor: [0.42, 0.38, 0.19] },
     { name: "Too Many Trees", yaw: 2.365, pitch: 0.35, dist: 7.5, power: 1.9073, julia: [-9.83, -1.16], shift: [-3.508, -3.593, 3.295], orbitColor: [-0.34, 0.12, -0.08] },
     { name: "Around The World", yaw: 0.9, pitch: 0.35, dist: 3.6, power: 1.65, julia: [0.37, 5.26], shift: [-1.41, -0.22, -0.77], orbitColor: [0.14, 0.55, 0.31] },
+    {
+      name: "The Hills Are Alive",
+      yaw: 0.545, pitch: 0.4, dist: 4.0, power: 1.77, julia: [-0.22, 5.62], shift: [-2.08, -1.42, -1.93], orbitColor: [0.42, 0.38, 0.19],
+      anim: { angle2: { on: true, mode: "wave", speed: 0.9, amp: 0.06 } },
+    },
     { name: "The Sponge", yaw: 1.570796, pitch: 0.4, dist: 6.5, power: 1.88, julia: [1.52, 4.91], shift: [-4.54, -1.26, 0.1], orbitColor: [-1.0, 0.3, -0.43] },
-    { name: "Planet Crusher", yaw: 3.14159, pitch: 0.5, dist: 4.0, power: 1.78, julia: [-0.1, 3.28], shift: [-1.47, 1.7, -0.4], orbitColor: [0.42, 0.38, 0.19] },
+    {
+      name: "The Catwalk",
+      yaw: 3.14159, pitch: 0.35, dist: 5.0, power: 1.87, julia: [-3.12, 0.02], shift: [-3.57, 0.129, 2.95], orbitColor: [0.42, 0.38, 0.19],
+      anim: { shiftY: { on: true, mode: "wave", speed: 0.9, amp: 0.05 } },
+    },
+    {
+      name: "Planet Crusher",
+      yaw: 3.14159, pitch: 0.5, dist: 4.0, power: 1.78, julia: [-0.1, 3.28], shift: [-1.47, 1.7, -0.4], orbitColor: [0.42, 0.38, 0.19],
+      anim: { angle2: { on: true, mode: "wave", speed: 0.9, amp: 0.08 } },
+    },
     { name: "Pylon Palace", yaw: 0.0, pitch: 0.38, dist: 7.0, power: 1.95, julia: [1.570796, 0.0], shift: [-6.75, -3.0, 0.0], orbitColor: [0.42, 0.38, 0.19] },
   ],
 };
+
+/** Marble Marcher fold parameters that can be animated. Rotations default to cyclic spin. */
+export const MARBLE_ANIM_KEYS = [
+  { id: "scale", label: "Scale", kind: "scalar", modes: ["wave"] },
+  { id: "angle1", label: "Angle Z", kind: "angle", modes: ["cycle", "wave"] },
+  { id: "angle2", label: "Angle X", kind: "angle", modes: ["cycle", "wave"] },
+  { id: "shiftX", label: "Offset X", kind: "scalar", modes: ["wave"] },
+  { id: "shiftY", label: "Offset Y", kind: "scalar", modes: ["wave"] },
+  { id: "shiftZ", label: "Offset Z", kind: "scalar", modes: ["wave"] },
+];
+
+export function defaultMarbleAnim() {
+  return {
+    scale: { on: false, mode: "wave", speed: 0.45, amp: 0.08, base: null },
+    // Slow cyclic spin so the home camera keeps the surface in view longer.
+    angle1: { on: false, mode: "cycle", speed: 0.18, amp: 0.25, base: null },
+    angle2: { on: false, mode: "cycle", speed: 0.14, amp: 0.25, base: null },
+    shiftX: { on: false, mode: "wave", speed: 0.4, amp: 0.2, base: null },
+    shiftY: { on: false, mode: "wave", speed: 0.5, amp: 0.2, base: null },
+    shiftZ: { on: false, mode: "wave", speed: 0.4, amp: 0.2, base: null },
+  };
+}
 
 const g = (stops) => stops.map(([t, color]) => ({ t, color }));
 

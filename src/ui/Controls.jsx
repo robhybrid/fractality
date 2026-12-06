@@ -58,6 +58,100 @@ function coordsText(snap) {
   return `${snap.cx.toFixed(5)}  ${snap.cy >= 0 ? "+" : "−"} ${Math.abs(snap.cy).toFixed(5)}i · r ${snap.radius.toExponential(2)}${zoom}`;
 }
 
+/** Marble Marcher fold parameters plus per-param animation (cyclic rotations, wave others). */
+function MarbleParams({ snap, engine }) {
+  const span = snap.padSpan || 12;
+  const anim = snap.marbleAnim || {};
+  const keys = snap.marbleAnimKeys || [];
+  return (
+    <div className="marble-params">
+      <Slider label="Angle Z" min={-span} max={span} step={0.01} value={snap.juliaRe} onChange={(v) => engine.setMarbleAngle(1, v)} />
+      <Slider label="Angle X" min={-span} max={span} step={0.01} value={snap.juliaIm} onChange={(v) => engine.setMarbleAngle(2, v)} />
+      <Slider label="Offset X" min={-12} max={12} step={0.01} value={snap.fracShift[0]} onChange={(v) => engine.setFracShift(0, v)} />
+      <Slider label="Offset Y" min={-12} max={12} step={0.01} value={snap.fracShift[1]} onChange={(v) => engine.setFracShift(1, v)} />
+      <Slider label="Offset Z" min={-12} max={12} step={0.01} value={snap.fracShift[2]} onChange={(v) => engine.setFracShift(2, v)} />
+      {snap.orbitColor ? (
+        <>
+          <Slider label="Orbit colour R" min={-2} max={2} step={0.01} value={snap.orbitColor[0]} onChange={(v) => engine.setOrbitColor(0, v)} />
+          <Slider label="Orbit colour G" min={-2} max={2} step={0.01} value={snap.orbitColor[1]} onChange={(v) => engine.setOrbitColor(1, v)} />
+          <Slider label="Orbit colour B" min={-2} max={2} step={0.01} value={snap.orbitColor[2]} onChange={(v) => engine.setOrbitColor(2, v)} />
+        </>
+      ) : null}
+
+      <p className="marble-anim-title">Animate folds</p>
+      <Slider
+        label="Anim speed"
+        min={0}
+        max={3}
+        step={0.01}
+        value={snap.marbleAnimSpeed ?? 1}
+        format={(v) => `${Number(v).toFixed(2)}×`}
+        onChange={(v) => engine.setMarbleAnimSpeed(v)}
+      />
+      {keys.map((item) => {
+        const slot = anim[item.id] || { on: false, mode: item.modes[0], speed: 0.4, amp: 0.2 };
+        const cyclic = item.kind === "angle";
+        const wave = (slot.mode || item.modes[0]) === "wave";
+        return (
+          <div key={item.id} className={`marble-anim-row${slot.on ? " on" : ""}`}>
+            <label className="check">
+              <input
+                type="checkbox"
+                checked={!!slot.on}
+                onChange={(event) => engine.setMarbleAnim(item.id, { on: event.target.checked })}
+              />
+              {item.label}
+            </label>
+            <div className="marble-anim-controls">
+              {cyclic ? (
+                <select
+                  value={slot.mode || "cycle"}
+                  disabled={!slot.on}
+                  onChange={(event) => engine.setMarbleAnim(item.id, { mode: event.target.value })}
+                  aria-label={`${item.label} animation mode`}
+                >
+                  <option value="cycle">Cyclic</option>
+                  <option value="wave">Wave</option>
+                </select>
+              ) : (
+                <span className="marble-anim-mode">Wave</span>
+              )}
+              <label className="marble-mini">
+                Speed
+                <input
+                  type="range"
+                  min={0}
+                  max={2}
+                  step={0.01}
+                  value={slot.speed ?? 0.4}
+                  disabled={!slot.on}
+                  onChange={(event) => engine.setMarbleAnim(item.id, { speed: Number(event.target.value) })}
+                />
+              </label>
+              {wave ? (
+                <label className="marble-mini">
+                  Amp
+                  <input
+                    type="range"
+                    min={0}
+                    max={item.kind === "angle" ? 2 : 1}
+                    step={0.01}
+                    value={slot.amp ?? 0.2}
+                    disabled={!slot.on}
+                    onChange={(event) => engine.setMarbleAnim(item.id, { amp: Number(event.target.value) })}
+                  />
+                </label>
+              ) : (
+                <span />
+              )}
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 /**
  * The Julia constant as a point on the complex plane: click or drag to place
  * it, Shift-drag to nudge it ten times finer. `padSpan` widens the plane for
@@ -329,7 +423,7 @@ export function Controls({ snap, engine }) {
                 : snap.name.includes("Julia") || snap.name.includes("Hybrid") || snap.name.includes("Quaternion")
                 ? "Hold to fly toward the surface. C or Julia mode sets the constant; Extra blends or sets the third component. Shift-drag orbits."
                 : snap.id === "marble"
-                ? "Hold to fly toward the surface. Scale, fold angles and offset shape the Marble Marcher fractal. N cycles levels. Shift-drag orbits."
+                ? "Hold to fly toward the surface. Animate Angle Z/X with cyclic spin, or wave scale and offsets. N cycles levels."
                 : "Hold to fly toward the surface under the cursor. Right-click backs away. Shift-drag or arrows orbit. R returns home."
               : snap.backend === "SVG"
                 ? "Vector geometry — crisp at every zoom. Hold to zoom; Shift zooms out."
@@ -379,18 +473,12 @@ export function Controls({ snap, engine }) {
           <Slider label="Color density" min={0.004} max={0.2} step={0.001} value={snap.density} onChange={(v) => engine.setDensity(v)} />
           {snap.controls?.rotation === false ? null : <Slider label="Rotation" min={-3.14} max={3.14} step={0.01} value={snap.rotation} onChange={(v) => engine.setRotation(v)} />}
           {snap.controls?.bailout === false ? null : <Slider label="Bailout" min={4} max={512} step={1} value={snap.bailout} format={(v) => String(Math.round(v))} onChange={(v) => engine.setBailout(v)} />}
-          {snap.usesJulia ? <JuliaPad snap={snap} engine={engine} /> : null}
+          {snap.usesJulia && snap.id !== "marble" ? <JuliaPad snap={snap} engine={engine} /> : null}
           {snap.controls?.overlay ? <OverlayField snap={snap} engine={engine} /> : null}
           {snap.extraLabel ? (
             <Slider label={snap.extraLabel} min={snap.extraRange[0]} max={snap.extraRange[1]} step={0.01} value={snap.extra} onChange={(v) => engine.setExtra(v)} />
           ) : null}
-          {snap.fracShift ? (
-            <>
-              <Slider label="Offset X" min={-12} max={12} step={0.01} value={snap.fracShift[0]} onChange={(v) => engine.setFracShift(0, v)} />
-              <Slider label="Offset Y" min={-12} max={12} step={0.01} value={snap.fracShift[1]} onChange={(v) => engine.setFracShift(1, v)} />
-              <Slider label="Offset Z" min={-12} max={12} step={0.01} value={snap.fracShift[2]} onChange={(v) => engine.setFracShift(2, v)} />
-            </>
-          ) : null}
+          {snap.id === "marble" && snap.fracShift ? <MarbleParams snap={snap} engine={engine} /> : null}
           <Slider label="Detail" min={0.45} max={1} step={0.01} value={snap.detail} onChange={(v) => engine.setDetail(v)} />
 
           {snap.family === "ray" ? (

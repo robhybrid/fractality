@@ -1,6 +1,6 @@
 import { normalizeAlgo, parseAlgorithm } from "../algorithm.js";
 import { BUDGET } from "../budget.js";
-import { COLOR_MODES, FRACTALS, MODES, PALETTES, PRESETS, SHADE_MODES_3D, cloneStops } from "../data.js";
+import { COLOR_MODES, FRACTALS, MARBLE_ANIM_KEYS, MODES, PALETTES, PRESETS, SHADE_MODES_3D, cloneStops, defaultMarbleAnim } from "../data.js";
 import { BeatListener } from "./audio.js";
 import { clamp, cssGradient, fitSize, randomPalette, rasterize, shiftHue, smoothDamp } from "./color.js";
 import { anchorPoint, childOffset, frameInfo, frameKey, frameSpec, renormStep } from "./frames.js";
@@ -84,6 +84,8 @@ class Engine {
     this.trap = 0;
     this.fracShift = [-2.12, -2.75, 0.49];
     this.orbitColor = [0.42, 0.38, 0.19];
+    this.marbleAnim = defaultMarbleAnim();
+    this.marbleAnimSpeed = 1;
     this.skipInterior = true;
     this.palMix = 0;
     this.fade = 1;
@@ -266,6 +268,8 @@ class Engine {
     this.vExtra = 0;
     if (Array.isArray(fractal.shift)) this.fracShift = fractal.shift.slice();
     if (Array.isArray(fractal.orbitColor)) this.orbitColor = fractal.orbitColor.slice();
+    this.marbleAnim = defaultMarbleAnim();
+    this.marbleAnimSpeed = 1;
     this.dirty = true;
   }
 
@@ -605,6 +609,93 @@ class Engine {
     return Array.isArray(s) ? s : [-2.12, -2.75, 0.49];
   }
 
+  isMarble() {
+    return (this.fractal.formula | 0) === 7;
+  }
+
+  marbleAnimOn(key) {
+    return this.isMarble() && !!this.marbleAnim?.[key]?.on;
+  }
+
+  marbleAnimating() {
+    if (!this.isMarble() || this.paused) return false;
+    return MARBLE_ANIM_KEYS.some((item) => this.marbleAnim[item.id]?.on);
+  }
+
+  /** Capture the current value as the wave/cycle base for one marble param. */
+  captureMarbleBase(key) {
+    const slot = this.marbleAnim[key];
+    if (!slot) return;
+    if (key === "scale") slot.base = this.powerT;
+    else if (key === "angle1") slot.base = this.juliaReT;
+    else if (key === "angle2") slot.base = this.juliaImT;
+    else if (key === "shiftX") slot.base = this.fracShift[0];
+    else if (key === "shiftY") slot.base = this.fracShift[1];
+    else if (key === "shiftZ") slot.base = this.fracShift[2];
+  }
+
+  /**
+   * Drive Marble Marcher fold parameters. Rotations can spin continuously
+   * (cycle) or rock with a sine (wave); scale and offsets use wave only.
+   * Returns true when any animated value moved.
+   */
+  tickMarbleAnim(dt) {
+    if (!this.isMarble() || this.paused) return false;
+    const rate = this.marbleAnimSpeed;
+    let moved = false;
+    const shift = this.fracShift.slice();
+
+    for (const { id, kind } of MARBLE_ANIM_KEYS) {
+      const slot = this.marbleAnim[id];
+      if (!slot?.on) continue;
+      if (slot.base == null) this.captureMarbleBase(id);
+      const speed = (slot.speed || 0) * rate;
+      if (kind === "angle" && slot.mode === "cycle") {
+        const delta = speed * dt;
+        if (id === "angle1") {
+          this.juliaRe = this.juliaReT = wrapAngle(this.juliaReT + delta);
+          this.vJr = 0;
+        } else {
+          this.juliaIm = this.juliaImT = wrapAngle(this.juliaImT + delta);
+          this.vJi = 0;
+        }
+        moved = true;
+        continue;
+      }
+      // Wave: base + sin(time * speed) * amp (Marble Marcher level animation).
+      const wave = Math.sin(this.time * Math.max(0.01, Math.abs(speed))) * (slot.amp || 0);
+      const value = slot.base + wave;
+      if (id === "scale") {
+        this.powerT = clamp(value, this.powerMin(), this.powerMax());
+        moved = true;
+      } else if (id === "angle1") {
+        this.juliaReT = value;
+        moved = true;
+      } else if (id === "angle2") {
+        this.juliaImT = value;
+        moved = true;
+      } else if (id === "shiftX") {
+        shift[0] = clamp(value, -12, 12);
+        moved = true;
+      } else if (id === "shiftY") {
+        shift[1] = clamp(value, -12, 12);
+        moved = true;
+      } else if (id === "shiftZ") {
+        shift[2] = clamp(value, -12, 12);
+        moved = true;
+      }
+    }
+
+    if (moved && (this.marbleAnim.shiftX?.on || this.marbleAnim.shiftY?.on || this.marbleAnim.shiftZ?.on)) {
+      this.fracShift = shift;
+      this.homeKey = "";
+    }
+    if (moved && (this.marbleAnim.scale?.on || this.marbleAnim.angle1?.on || this.marbleAnim.angle2?.on)) {
+      this.homeKey = "";
+    }
+    return moved;
+  }
+
   /** Point the tetrahedron's screen-size split at this viewpoint. */
   bindTetra(eye) {
     const tetra = this.fractal.family === "ray" && (this.fractal.formula | 0) === 3;
@@ -768,9 +859,10 @@ class Engine {
     if (sound.beat) this.onBeat();
     this.beatPulse *= Math.exp(-3.2 * dt);
     if (!this.paused && this.animatePalette) this.phase += this.paletteSpeed * dt;
-    if (!this.paused && this.breathe) {
+    if (!this.paused && this.breathe && !this.marbleAnimOn("scale")) {
       this.powerT = this.breathBase + (1 - Math.cos(this.time * 0.35)) * 1.15;
     }
+    const marbleMoved = this.tickMarbleAnim(dt);
     if (this.fade < 1) {
       this.fade = Math.min(1, this.fade + dt / 0.45);
       this.palMix = this.fade;
@@ -793,10 +885,15 @@ class Engine {
     this.renormalize();
     this.deepSync();
     const beforePower = this.power;
-    [this.power, this.vPower] = smoothDamp(this.power, this.powerT, this.vPower, this.breathe ? 0.45 : 0.35, dt);
+    const dampPower = this.breathe || this.marbleAnimOn("scale");
+    [this.power, this.vPower] = smoothDamp(this.power, this.powerT, this.vPower, dampPower ? 0.45 : 0.35, dt);
     [this.bailout, this.vBail] = smoothDamp(this.bailout, this.bailT, this.vBail, 0.4, dt);
-    [this.juliaRe, this.vJr] = smoothDamp(this.juliaRe, this.juliaReT, this.vJr, 0.35, dt);
-    [this.juliaIm, this.vJi] = smoothDamp(this.juliaIm, this.juliaImT, this.vJi, 0.35, dt);
+    if (!this.marbleAnimOn("angle1") || this.marbleAnim.angle1.mode !== "cycle") {
+      [this.juliaRe, this.vJr] = smoothDamp(this.juliaRe, this.juliaReT, this.vJr, 0.35, dt);
+    }
+    if (!this.marbleAnimOn("angle2") || this.marbleAnim.angle2.mode !== "cycle") {
+      [this.juliaIm, this.vJi] = smoothDamp(this.juliaIm, this.juliaImT, this.vJi, 0.35, dt);
+    }
     [this.extra, this.vExtra] = smoothDamp(this.extra, this.extraT, this.vExtra, 0.35, dt);
     if (Math.abs(this.power - beforePower) > 0.002) geometry = true;
     if (Math.abs(this.bailout - this.bailT) > 0.05 && Math.abs(this.vBail) > 0.01) geometry = true;
@@ -804,8 +901,9 @@ class Engine {
       if (Math.abs(this.vJr) + Math.abs(this.vJi) > 0.00001) geometry = true;
     }
     if (Math.abs(this.extra - this.extraT) > 0.001 && Math.abs(this.vExtra) > 0.0001) geometry = true;
+    if (marbleMoved) geometry = true;
     if (geometry) this.dirty = true;
-    const soft = playing || holding || Math.abs(this.zoomRate) > 0.02 || this.breathe || this.moving();
+    const soft = playing || holding || Math.abs(this.zoomRate) > 0.02 || this.breathe || this.marbleAnimating() || this.moving();
     if (soft && !this.wasSoft && this.nextFloor && this.anchor) {
       this.deepFloor = Math.max(this.deepFloor, Math.min(BUDGET.maxDeepIter, this.nextFloor));
       this.floorDepth = this.zoomOctaves();
@@ -815,7 +913,7 @@ class Engine {
       this.dirty = true;
       this.wasSoft = soft;
     }
-    if (!this.moving() && Math.abs(this.zoomRate) < 0.02 && !this.breathe) this.ease = 0.62;
+    if (!this.moving() && Math.abs(this.zoomRate) < 0.02 && !this.breathe && !this.marbleAnimating()) this.ease = 0.62;
     this.draw(soft);
     this.publish(false, sound);
   }
@@ -1355,7 +1453,7 @@ class Engine {
       viewW: this.view.viewW || 0,
       viewH: this.view.viewH || 0,
       iters: this.view.iters || 0,
-      power: this.powerT,
+      power: this.isMarble() ? this.power : this.powerT,
       powerMin: this.powerMin(),
       iterBias: this.iterBias,
       autoIter: this.autoIter,
@@ -1365,8 +1463,8 @@ class Engine {
       density: this.density,
       rotation: this.tRot || 0,
       bailout: this.bailT,
-      juliaRe: this.juliaReT,
-      juliaIm: this.juliaImT,
+      juliaRe: this.isMarble() ? this.juliaRe : this.juliaReT,
+      juliaIm: this.isMarble() ? this.juliaIm : this.juliaImT,
       extra: this.extraT,
       usesJulia: this.controlsFor(f).julia,
       pointerLabel: f.pointerLabel || (f.readsXY && !Array.isArray(f.julia) ? "Pointer" : "Julia constant"),
@@ -1378,7 +1476,11 @@ class Engine {
       extraRange: f.extraRange || [-2, 2],
       powerLabel: f.powerLabel || "Power",
       powerMax: f.powerMax || 10,
-      fracShift: (f.formula | 0) === 7 ? (this.fracShift || f.shift || [-2.12, -2.75, 0.49]).slice() : null,
+      fracShift: this.isMarble() ? (this.fracShift || f.shift || [-2.12, -2.75, 0.49]).slice() : null,
+      orbitColor: this.isMarble() ? (this.orbitColor || f.orbitColor || [0.42, 0.38, 0.19]).slice() : null,
+      marbleAnim: this.isMarble() ? JSON.parse(JSON.stringify(this.marbleAnim)) : null,
+      marbleAnimSpeed: this.marbleAnimSpeed,
+      marbleAnimKeys: this.isMarble() ? MARBLE_ANIM_KEYS : null,
       animatePalette: this.animatePalette,
       breathe: this.breathe,
       beatMode: this.beatMode,
@@ -1603,17 +1705,65 @@ class Engine {
     this.breathe = false;
     this.powerT = clamp(value, this.powerMin(), this.powerMax());
     this.breathBase = this.powerT;
+    if (this.marbleAnim?.scale) this.marbleAnim.scale.base = this.powerT;
     this.publish(true);
   }
 
   setFracShift(axis, value) {
-    if ((this.fractal.formula | 0) !== 7) return;
+    if (!this.isMarble()) return;
     const next = (this.fracShift || this.fractal.shift || [-2.12, -2.75, 0.49]).slice();
     next[axis] = clamp(value, -12, 12);
     this.fracShift = next;
+    const key = ["shiftX", "shiftY", "shiftZ"][axis];
+    if (key && this.marbleAnim[key]) this.marbleAnim[key].base = next[axis];
     this.homeKey = "";
     this.dirty = true;
     this.publish(true);
+  }
+
+  setOrbitColor(axis, value) {
+    if (!this.isMarble()) return;
+    const next = (this.orbitColor || this.fractal.orbitColor || [0.42, 0.38, 0.19]).slice();
+    next[axis] = clamp(value, -2, 2);
+    this.orbitColor = next;
+    this.dirty = true;
+    this.publish(true);
+  }
+
+  setMarbleAnimSpeed(value) {
+    this.marbleAnimSpeed = clamp(value, 0, 3);
+    this.publish(true);
+  }
+
+  setMarbleAnim(key, patch) {
+    if (!this.isMarble() || !this.marbleAnim[key]) return;
+    const slot = { ...this.marbleAnim[key], ...patch };
+    if (patch.on && slot.base == null) {
+      this.marbleAnim[key] = slot;
+      this.captureMarbleBase(key);
+    } else {
+      this.marbleAnim[key] = slot;
+    }
+    if (patch.on === false) {
+      // Freeze at the current animated value when turning off.
+      if (key === "scale") {
+        this.powerT = this.power;
+        this.breathBase = this.power;
+      } else if (key === "angle1") this.juliaReT = this.juliaRe;
+      else if (key === "angle2") this.juliaImT = this.juliaIm;
+    }
+    this.dirty = true;
+    this.publish(true);
+  }
+
+  applyMarbleAnimPreset(anim) {
+    this.marbleAnim = defaultMarbleAnim();
+    if (!anim) return;
+    for (const key of Object.keys(anim)) {
+      if (!this.marbleAnim[key]) continue;
+      this.marbleAnim[key] = { ...this.marbleAnim[key], ...anim[key] };
+      if (this.marbleAnim[key].on) this.captureMarbleBase(key);
+    }
   }
 
   setDensity(value) {
@@ -1636,6 +1786,24 @@ class Engine {
     const span = this.fractal.padSpan || 2;
     this.juliaReT = clamp(re, -span, span);
     this.juliaImT = clamp(im, -span, span);
+    if (this.marbleAnim?.angle1) this.marbleAnim.angle1.base = this.juliaReT;
+    if (this.marbleAnim?.angle2) this.marbleAnim.angle2.base = this.juliaImT;
+    this.publish(true);
+  }
+
+  setMarbleAngle(which, value) {
+    if (!this.isMarble()) return;
+    const span = this.fractal.padSpan || 12;
+    const v = clamp(value, -span, span);
+    if (which === 1) {
+      this.juliaReT = v;
+      if (this.marbleAnim.angle1) this.marbleAnim.angle1.base = v;
+    } else {
+      this.juliaImT = v;
+      if (this.marbleAnim.angle2) this.marbleAnim.angle2.base = v;
+    }
+    this.homeKey = "";
+    this.dirty = true;
     this.publish(true);
   }
 
@@ -1818,6 +1986,7 @@ class Engine {
       this.homeKey = "";
     }
     if (Array.isArray(spot.orbitColor)) this.orbitColor = spot.orbitColor.slice();
+    if (this.isMarble()) this.applyMarbleAnimPreset(spot.anim || null);
     if (spot.yaw != null && this.fractal.family === "ray") {
       this.yaw = spot.yaw;
       this.pitch = spot.pitch ?? this.pitch;
