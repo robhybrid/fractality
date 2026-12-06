@@ -82,6 +82,8 @@ class Engine {
     this.selectedStop = 0;
     this.presetCursor = 0;
     this.trap = 0;
+    this.fracShift = [-2.12, -2.75, 0.49];
+    this.orbitColor = [0.42, 0.38, 0.19];
     this.skipInterior = true;
     this.palMix = 0;
     this.fade = 1;
@@ -262,6 +264,8 @@ class Engine {
     this.extra = fractal.extra ?? this.extra ?? 0;
     this.extraT = this.extra;
     this.vExtra = 0;
+    if (Array.isArray(fractal.shift)) this.fracShift = fractal.shift.slice();
+    if (Array.isArray(fractal.orbitColor)) this.orbitColor = fractal.orbitColor.slice();
     this.dirty = true;
   }
 
@@ -278,6 +282,8 @@ class Engine {
       juliaRe: this.juliaReT,
       juliaIm: this.juliaImT,
       extra: this.extraT,
+      fracShift: this.fracShift?.slice?.() || null,
+      orbitColor: this.orbitColor?.slice?.() || null,
       frame: this.frameDigits.slice(),
       anchor: this.anchor,
       deepFloor: this.deepFloor,
@@ -316,6 +322,10 @@ class Engine {
     this.juliaImT = mem.juliaIm;
     this.extra = mem.extra;
     this.extraT = mem.extra;
+    if (Array.isArray(mem.fracShift)) this.fracShift = mem.fracShift.slice();
+    else if (Array.isArray(this.fractal.shift)) this.fracShift = this.fractal.shift.slice();
+    if (Array.isArray(mem.orbitColor)) this.orbitColor = mem.orbitColor.slice();
+    else if (Array.isArray(this.fractal.orbitColor)) this.orbitColor = this.fractal.orbitColor.slice();
     this.dirty = true;
   }
 
@@ -449,6 +459,8 @@ class Engine {
       this.extra = spec.extra;
       this.extraT = spec.extra;
     }
+    if (Array.isArray(spec.shift)) this.fracShift = spec.shift.slice();
+    if (Array.isArray(spec.orbitColor)) this.orbitColor = spec.orbitColor.slice();
     if (spec.family !== prevFamily || spec.formula !== prevFormula || !!spec.seedPixel !== prevSeed) {
       if (spec.home) this.applyHome(this.customFractal, !spec.keepPower);
     }
@@ -587,6 +599,12 @@ class Engine {
     return [this.juliaRe || 0, this.juliaIm || 0, this.extra || 0];
   }
 
+  shift3() {
+    if ((this.fractal.formula | 0) !== 7) return null;
+    const s = this.fracShift || this.fractal.shift;
+    return Array.isArray(s) ? s : [-2.12, -2.75, 0.49];
+  }
+
   /** Point the tetrahedron's screen-size split at this viewpoint. */
   bindTetra(eye) {
     const tetra = this.fractal.family === "ray" && (this.fractal.formula | 0) === 3;
@@ -601,15 +619,17 @@ class Engine {
   flightGap(eye = this.eye) {
     const f = this.fractal;
     const [jx, jy, jz] = this.julia3();
+    const shift = this.shift3();
     const lodKey = (f.formula | 0) === 3 ? `:${this.sphereLevel}:${Math.round(this.view?.viewH || 0)}` : "";
-    const key = `${f.id}:${Math.round(this.power * 1000)}:${Math.round(jx * 1e4)}:${Math.round(jy * 1e4)}:${Math.round(jz * 1e4)}${lodKey}`;
+    const shiftKey = shift ? `:${shift.map((v) => Math.round(v * 1e3)).join(",")}` : "";
+    const key = `${f.id}:${Math.round(this.power * 1000)}:${Math.round(jx * 1e4)}:${Math.round(jy * 1e4)}:${Math.round(jz * 1e4)}${shiftKey}${lodKey}`;
     if (this.homeKey !== key) {
       this.homeKey = key;
       this.bindTetra(orbitEye(f.home.yaw, f.home.pitch, f.home.dist));
-      this.homeGap = baseGap(orbitEye(f.home.yaw, f.home.pitch, f.home.dist), f.formula, this.power, jx, jy, jz);
+      this.homeGap = baseGap(orbitEye(f.home.yaw, f.home.pitch, f.home.dist), f.formula, this.power, jx, jy, jz, shift);
     }
     this.bindTetra(eye);
-    const found = probe(eye, f.formula, this.power, this.homeGap, this.gapIters, jx, jy, jz);
+    const found = probe(eye, f.formula, this.power, this.homeGap, this.gapIters, jx, jy, jz, shift);
     if (eye === this.eye) this.gapIters = found.iters;
     return found.gap;
   }
@@ -629,7 +649,7 @@ class Engine {
         const ray = pixelRay(cam, (x / w) * 2 - 1, 1 - (y / h) * 2, w / h);
         const f = this.fractal;
         const [jx, jy, jz] = this.julia3();
-        const t = march(this.eye, ray, f.formula, this.power, this.gapIters, 300, jx, jy, jz);
+        const t = march(this.eye, ray, f.formula, this.power, this.gapIters, 300, jx, jy, jz, this.shift3());
         lock = this.flyLock = { x, y, ray, iters: this.gapIters, point: t > 0 ? this.eye.map((v, i) => v + ray[i] * t) : null };
         toward = lock.point ? ray : null;
       }
@@ -674,7 +694,7 @@ class Engine {
     const f = this.fractal;
     const gap = this.flightGap(eye);
     const [jx, jy, jz] = this.julia3();
-    const r = pivotDistance(eye, yaw, pitch, f.formula, this.power, gap, this.gapIters, jx, jy, jz);
+    const r = pivotDistance(eye, yaw, pitch, f.formula, this.power, gap, this.gapIters, jx, jy, jz, this.shift3());
     const { forward } = basis(yaw, pitch);
     return { r, point: eye.map((v, i) => v + forward[i] * r) };
   }
@@ -1113,6 +1133,8 @@ class Engine {
       juliaRe: this.juliaRe,
       juliaIm: this.juliaIm,
       extra: this.extra,
+      shift: this.shift3(),
+      orbitColor: (this.fractal.formula | 0) === 7 ? this.orbitColor || this.fractal.orbitColor || null : null,
       prog: this.fractal.prog || null,
       seedPixel: !!this.fractal.seedPixel,
       expr: (this.fractal.formula | 0) === 18 ? this.algorithm : "",
@@ -1311,6 +1333,7 @@ class Engine {
       hidden: this.hidden,
       error: this.error,
       help: this.help,
+      id: f.id,
       name: f.name,
       family: f.family,
       index: this.fractalIndex,
@@ -1346,12 +1369,16 @@ class Engine {
       juliaIm: this.juliaImT,
       extra: this.extraT,
       usesJulia: this.controlsFor(f).julia,
-      pointerLabel: f.readsXY && !Array.isArray(f.julia) ? "Pointer" : "Julia constant",
+      pointerLabel: f.pointerLabel || (f.readsXY && !Array.isArray(f.julia) ? "Pointer" : "Julia constant"),
+      padSpan: f.padSpan || 2,
       controls: this.controlsFor(f),
       overlay: this.overlay,
       overlayBlend: this.overlayBlend,
       extraLabel: f.extraLabel || null,
       extraRange: f.extraRange || [-2, 2],
+      powerLabel: f.powerLabel || "Power",
+      powerMax: f.powerMax || 10,
+      fracShift: (f.formula | 0) === 7 ? (this.fracShift || f.shift || [-2.12, -2.75, 0.49]).slice() : null,
       animatePalette: this.animatePalette,
       breathe: this.breathe,
       beatMode: this.beatMode,
@@ -1563,13 +1590,29 @@ class Engine {
 
   /** Mandelbox reads power as its fold scale, which is usually negative. */
   powerMin() {
-    return this.fractal.id === "box" ? -2.5 : 1;
+    if (this.fractal.id === "box") return -2.5;
+    if (this.fractal.id === "marble") return 1.1;
+    return 1;
+  }
+
+  powerMax() {
+    return this.fractal.powerMax || 10;
   }
 
   setPower(value) {
     this.breathe = false;
-    this.powerT = clamp(value, this.powerMin(), 10);
+    this.powerT = clamp(value, this.powerMin(), this.powerMax());
     this.breathBase = this.powerT;
+    this.publish(true);
+  }
+
+  setFracShift(axis, value) {
+    if ((this.fractal.formula | 0) !== 7) return;
+    const next = (this.fracShift || this.fractal.shift || [-2.12, -2.75, 0.49]).slice();
+    next[axis] = clamp(value, -12, 12);
+    this.fracShift = next;
+    this.homeKey = "";
+    this.dirty = true;
     this.publish(true);
   }
 
@@ -1590,8 +1633,9 @@ class Engine {
   }
 
   setJulia(re, im) {
-    this.juliaReT = re;
-    this.juliaImT = im;
+    const span = this.fractal.padSpan || 2;
+    this.juliaReT = clamp(re, -span, span);
+    this.juliaImT = clamp(im, -span, span);
     this.publish(true);
   }
 
@@ -1764,6 +1808,22 @@ class Engine {
     if (spot.julia) {
       this.juliaReT = spot.julia[0];
       this.juliaImT = spot.julia[1];
+    }
+    if (spot.power != null) {
+      this.powerT = spot.power;
+      this.breathBase = spot.power;
+    }
+    if (Array.isArray(spot.shift)) {
+      this.fracShift = spot.shift.slice();
+      this.homeKey = "";
+    }
+    if (Array.isArray(spot.orbitColor)) this.orbitColor = spot.orbitColor.slice();
+    if (spot.yaw != null && this.fractal.family === "ray") {
+      this.yaw = spot.yaw;
+      this.pitch = spot.pitch ?? this.pitch;
+      this.eye = orbitEye(this.yaw, this.pitch, spot.dist ?? this.fractal.home.dist);
+      this.syncFlight();
+      this.gap = this.flightGap();
     }
   }
 

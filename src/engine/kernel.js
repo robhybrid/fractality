@@ -918,7 +918,7 @@ function fillIfs(buf, state) {
 }
 
 export const RAY_FOCAL = 1.35;
-export const RAY_ITER_CAP = [12, 18, 12, 24, 12, 24, 12];
+export const RAY_ITER_CAP = [12, 18, 12, 24, 12, 24, 12, 16];
 
 /**
  * Screen-space split for the Sierpinski tetrahedron. A sphere is replaced by
@@ -942,7 +942,7 @@ export function setTetraLod(eye, focalH, minPx) {
 }
 
 /** Radius of a sphere that holds every visible part of each 3D formula. */
-export function sceneRadius(shape, power) {
+export function sceneRadius(shape, power, shift = null) {
   if (shape === 0 || shape === 4 || shape === 6) return 2;
   if (shape === 1) {
     const s = Math.abs(power);
@@ -950,6 +950,14 @@ export function sceneRadius(shape, power) {
   }
   if (shape === 2) return 1.9;
   if (shape === 5) return 2.8;
+  if (shape === 7) {
+    const s = Math.max(1.05, Math.abs(power) || 1.8);
+    const ox = shift?.[0] || 0;
+    const oy = shift?.[1] || 0;
+    const oz = shift?.[2] || 0;
+    // Homogeneous IFS extent roughly |offset| / (scale - 1) plus the final box.
+    return Math.min(24, Math.max(6, Math.hypot(ox, oy, oz) / Math.max(s - 1, 0.05) + 6 / s));
+  }
   return 2.6;
 }
 
@@ -967,12 +975,16 @@ function fillRay(buf, state, y0, y1) {
   const jx = state.juliaRe || 0;
   const jy = state.juliaIm || 0;
   const jz = state.extra || 0;
+  const shift = state.shift || null;
+  const orbitCol = state.orbitColor || null;
   const mode = SHADE_MODES.indexOf(state.shade3d || "glow");
   const lit = mode > 0;
-  buf.source = mode === 1 || mode === 4 ? 2 : 0;
+  // Lit and clay on the Marble Marcher fractal write orbit-trap RGB directly.
+  const marbleOrbit = shape === 7 && (mode === 1 || mode === 2);
+  buf.source = !marbleOrbit && (mode === 1 || mode === 4) ? 2 : 0;
   const n = buf.iter.length;
   if (buf.source === 2 && (!buf.level || buf.level.length !== n)) buf.level = new Uint8Array(n);
-  if (mode === 2 || mode === 3) {
+  if (mode === 2 || mode === 3 || marbleOrbit) {
     if (!buf.rgb || buf.rgb.length !== n) buf.rgb = new Uint32Array(n);
   } else buf.rgb = null;
   const gain = (state.exposure || 1) * 255;
@@ -982,11 +994,11 @@ function fillRay(buf, state, y0, y1) {
     -0.45 * cam.right[1] + 0.6 * cam.up[1] - 0.65 * cam.forward[1],
     -0.45 * cam.right[2] + 0.6 * cam.up[2] - 0.65 * cam.forward[2],
   ]);
-  const de = (px, py, pz) => mapScene(px, py, pz, shape, power, iters, jx, jy, jz);
+  const de = (px, py, pz) => mapScene(px, py, pz, shape, power, iters, jx, jy, jz, shift);
   const ex = cam.eye[0];
   const ey = cam.eye[1];
   const ez = cam.eye[2];
-  const bound = sceneRadius(shape, power);
+  const bound = sceneRadius(shape, power, shift);
   const c0 = ex * ex + ey * ey + ez * ez - bound * bound;
   // A hit is anything closer than a fraction of the pixel footprint, so detail follows the camera in.
   const pixel = (2 / (h * RAY_FOCAL)) * 0.6;
@@ -1020,7 +1032,7 @@ function fillRay(buf, state, y0, y1) {
       let near = Infinity;
       let nearT = t;
       for (let i = 0; i < steps && t <= far && !hit; i += 1) {
-        const dist = mapScene(ex + dx * t, ey + dy * t, ez + dz * t, shape, power, iters, jx, jy, jz);
+        const dist = mapScene(ex + dx * t, ey + dy * t, ez + dz * t, shape, power, iters, jx, jy, jz, shift);
         const eps = Math.max(floor, t * pixel);
         glow += Math.exp((-Math.max(dist, 0) / Math.max(t, eps)) * 17) * glowGain;
         used = i;
@@ -1041,7 +1053,16 @@ function fillRay(buf, state, y0, y1) {
           paintEscape(buf, idx, false, 0, 0);
           continue;
         }
-        shadeHit(buf, idx, mode, de, ex + dx * t, ey + dy * t, ez + dz * t, dx, dy, dz, t, Math.max(floor, t * pixel), 1 - used / Math.max(steps, 1), L, cam.up, gain);
+        const px = ex + dx * t;
+        const py = ey + dy * t;
+        const pz = ez + dz * t;
+        const march = 1 - used / Math.max(steps, 1);
+        const eps = Math.max(floor, t * pixel);
+        if (marbleOrbit) {
+          shadeMarble(buf, idx, mode, de, px, py, pz, dx, dy, dz, eps, march, L, cam.up, gain, power, iters, jx, jy, shift, orbitCol);
+          continue;
+        }
+        shadeHit(buf, idx, mode, de, px, py, pz, dx, dy, dz, t, eps, march, L, cam.up, gain);
         continue;
       }
       if (!hit && glow < 0.03) paintEscape(buf, idx, false, 0, 0);
@@ -1130,7 +1151,59 @@ function shadeHit(buf, idx, mode, de, px, py, pz, dx, dy, dz, t, eps, march, L, 
   buf.rgb[idx] = packRgb((nx * 0.5 + 0.5) * k, (ny * 0.5 + 0.5) * k, (nz * 0.5 + 0.5) * k);
 }
 
-export function mapScene(x, y, z, shape, power, iters, jx = 0, jy = 0, jz = 0) {
+/**
+ * Marble Marcher-style shading: orbit-trap RGB under key light, with a soft
+ * specular and ambient occlusion, matching the original game's look more
+ * closely than the generic palette glow.
+ */
+function shadeMarble(buf, idx, mode, de, px, py, pz, dx, dy, dz, eps, march, L, up, gain, power, iters, ang1, ang2, shift, orbitCol) {
+  const h = eps * 0.7;
+  const a = de(px + h, py - h, pz - h);
+  const b = de(px - h, py - h, pz + h);
+  const c = de(px - h, py + h, pz - h);
+  const d = de(px + h, py + h, pz + h);
+  let nx = a - b - c + d;
+  let ny = -a - b + c + d;
+  let nz = -a + b - c + d;
+  const nl = Math.hypot(nx, ny, nz) || 1;
+  nx /= nl;
+  ny /= nl;
+  nz /= nl;
+  const nv = -(nx * dx + ny * dy + nz * dz);
+  if (nv < 0) {
+    nx = -nx;
+    ny = -ny;
+    nz = -nz;
+  }
+  const probe = eps * 14;
+  const occ = Math.max(0, Math.min(1, de(px + nx * probe, py + ny * probe, pz + nz * probe) / probe));
+  const ao = Math.max(0.15, Math.min(1, (0.35 + 0.65 * occ) * (0.4 + 0.6 * march)));
+  const nL = nx * L[0] + ny * L[1] + nz * L[2];
+  const diff = Math.max(0, nL);
+  const rx = 2 * nL * nx - L[0];
+  const ry = 2 * nL * ny - L[1];
+  const rz = 2 * nL * nz - L[2];
+  const spec = diff > 0 ? Math.max(0, -(rx * dx + ry * dy + rz * dz)) ** 40 : 0;
+  let k = Math.min(1, 0.5 * (nL - 1) * 0.7 + 1);
+  k = Math.max(k, 1 - 0.7);
+  k *= ao;
+  const { orbit } = mapMarble(px, py, pz, power, iters, ang1, ang2, shift, orbitCol);
+  const ox = Math.max(0, Math.min(1, orbit[0]));
+  const oy = Math.max(0, Math.min(1, orbit[1]));
+  const oz = Math.max(0, Math.min(1, orbit[2]));
+  const lightR = 1.0;
+  const lightG = 0.95;
+  const lightB = 0.8;
+  const sr = (ox * lightR * k + spec * lightR * 0.25) * gain;
+  const sg = (oy * lightG * k + spec * lightG * 0.25) * gain;
+  const sb = (oz * lightB * k + spec * lightB * 0.25) * gain;
+  buf.alpha[idx] = 1;
+  buf.extra[idx] = 0;
+  buf.iter[idx] = 1;
+  buf.rgb[idx] = packRgb(sr, sg, sb);
+}
+
+export function mapScene(x, y, z, shape, power, iters, jx = 0, jy = 0, jz = 0, shift = null) {
   if (shape === 0) return mapBulb(x, y, z, power, iters, x, y, z, 1);
   if (shape === 1) return mapBox(x, y, z, power, iters);
   if (shape === 2) return mapMenger(x, y, z, iters);
@@ -1141,7 +1214,76 @@ export function mapScene(x, y, z, shape, power, iters, jx = 0, jy = 0, jz = 0) {
     const t = Math.max(0, Math.min(1, jz));
     return mapBulb(x, y, z, power, iters, x + (jx - x) * t, y + (jy - y) * t, z * (1 - t), 1 - t);
   }
+  if (shape === 7) return mapMarble(x, y, z, power, iters, jx, jy, shift).d;
   return mapTetra(x, y, z, iters);
+}
+
+/**
+ * Marble Marcher kaleidoscopic IFS: absolute fold, rotZ, menger fold, rotX,
+ * then scale + shift, finished with a box distance. Tracks the homogeneous
+ * scale in `w` the same way the original DE does.
+ * Returns { d, orbit } so lit modes can use the orbit trap for colour.
+ */
+export function mapMarble(px, py, pz, scale, iters, ang1, ang2, shift = null, orbitTint = null) {
+  const s = Math.max(1.05, Math.min(3, scale || 1.8));
+  const n = Math.max(1, Math.min(RAY_ITER_CAP[7] || 16, iters | 0 || 10));
+  const ox = shift?.[0] ?? -2.12;
+  const oy = shift?.[1] ?? -2.75;
+  const oz = shift?.[2] ?? 0.49;
+  const s1 = Math.sin(ang1 || 0);
+  const c1 = Math.cos(ang1 || 0);
+  const s2 = Math.sin(ang2 || 0);
+  const c2 = Math.cos(ang2 || 0);
+  const cx = orbitTint?.[0] ?? 0.42;
+  const cy = orbitTint?.[1] ?? 0.38;
+  const cz = orbitTint?.[2] ?? 0.19;
+  let x = px;
+  let y = py;
+  let z = pz;
+  let w = 1;
+  let orbitX = 0;
+  let orbitY = 0;
+  let orbitZ = 0;
+  for (let i = 0; i < n; i += 1) {
+    x = Math.abs(x);
+    y = Math.abs(y);
+    z = Math.abs(z);
+    // rotZ
+    const x1 = c1 * x + s1 * y;
+    const y1 = c1 * y - s1 * x;
+    x = x1;
+    y = y1;
+    // menger fold
+    let a = Math.min(x - y, 0);
+    x -= a;
+    y += a;
+    a = Math.min(x - z, 0);
+    x -= a;
+    z += a;
+    a = Math.min(y - z, 0);
+    y -= a;
+    z += a;
+    // rotX
+    const y2 = c2 * y + s2 * z;
+    const z2 = c2 * z - s2 * y;
+    y = y2;
+    z = z2;
+    x = x * s + ox;
+    y = y * s + oy;
+    z = z * s + oz;
+    w *= s;
+    orbitX = Math.max(orbitX, x * cx);
+    orbitY = Math.max(orbitY, y * cy);
+    orbitZ = Math.max(orbitZ, z * cz);
+  }
+  const bx = Math.abs(x) - 6;
+  const by = Math.abs(y) - 6;
+  const bz = Math.abs(z) - 6;
+  const mx = Math.max(bx, 0);
+  const my = Math.max(by, 0);
+  const mz = Math.max(bz, 0);
+  const d = (Math.min(Math.max(bx, by, bz), 0) + Math.hypot(mx, my, mz)) / Math.max(w, 1e-6);
+  return { d, orbit: [orbitX, orbitY, orbitZ] };
 }
 
 /**

@@ -32,6 +32,7 @@ export const BUDGET = {
   juliabulbIter: 5,
   quatIter: 12,
   hybridIter: 5,
+  marbleIter: 10,
   maxIfsPoints: 2000000,
   interactArea: 0.55,
   zoomIn: 0.52,

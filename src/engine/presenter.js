@@ -1010,7 +1010,7 @@ export class Presenter {
   ray3dUsable(s) {
     const g = this.ray3d;
     if (!g || g.lost) return false;
-    return (s.gap || 0) > 3e-5 && (s.formula | 0) < 7;
+    return (s.gap || 0) > 3e-5 && (s.formula | 0) < 8;
   }
 
   renderRay3d(input) {
@@ -1039,7 +1039,7 @@ export class Presenter {
       focal: RAY_FOCAL,
       pixel: (2 / (h * RAY_FOCAL)) * 0.6,
       floorEps: 2e-6 * (1 + eyeLen),
-      bound: sceneRadius(shape, input.power || 8),
+      bound: sceneRadius(shape, input.power || 8, input.shift),
       julia: [input.juliaRe || 0, input.juliaIm || 0, input.extra || 0],
       power: input.power || 8,
       light: L.map((v) => v / ll),
@@ -1053,8 +1053,10 @@ export class Presenter {
       shape,
       mode,
       gain: input.exposure || 1,
+      shift: input.shift || [0, 0, 0],
+      orbit: input.orbitColor || [0.42, 0.38, 0.19],
     };
-    const march = `${input.camKey}:${s.steps}:${s.iters}:${s.lodPx}:${mode}:${shape}:${q(s.power, 4)}:${s.julia.map((v) => q(v, 5)).join(",")}:${w}x${h}`;
+    const march = `${input.camKey}:${s.steps}:${s.iters}:${s.lodPx}:${mode}:${shape}:${q(s.power, 4)}:${s.julia.map((v) => q(v, 5)).join(",")}:${s.shift.map((v) => q(v, 4)).join(",")}:${w}x${h}`;
     const color = `${lutKey}:${Math.floor((phase - Math.floor(phase)) * 1024)}:${q(s.density, 5)}:${interior}:${gain}`;
     if (this.job) {
       this.job = null;

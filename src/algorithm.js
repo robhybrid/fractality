@@ -21,6 +21,12 @@ function fromFractal(fractal) {
     extra: fractal.extra,
     extraLabel: fractal.extraLabel,
     extraRange: fractal.extraRange,
+    shift: fractal.shift,
+    orbitColor: fractal.orbitColor,
+    powerLabel: fractal.powerLabel,
+    powerMax: fractal.powerMax,
+    pointerLabel: fractal.pointerLabel,
+    padSpan: fractal.padSpan,
     frame: fractal.frame,
     algorithm: fractal.algorithm,
   };
