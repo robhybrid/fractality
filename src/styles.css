@@ -145,6 +145,52 @@ h1 { margin: 2px 0 0; font-size: 26px; font-weight: 620; letter-spacing: -0.03em
 .slider input { width: 100%; accent-color: var(--mint); }
 .slider.disabled { opacity: 0.55; }
 .check { display: flex; gap: 8px; align-items: center; }
+.marble-params { margin: 8px 0 4px; }
+.marble-anim-title {
+  margin: 14px 0 4px;
+  font-size: 11px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--mint);
+}
+.marble-anim-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 6px 0;
+  padding: 8px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+}
+.marble-anim-row.on { border-color: var(--line); background: rgba(255, 255, 255, 0.03); }
+.marble-anim-row .check { margin: 0; }
+.marble-anim-controls {
+  display: grid;
+  grid-template-columns: 5.5rem 1fr 1fr;
+  gap: 6px 8px;
+  align-items: end;
+}
+.marble-anim-row select {
+  width: 100%;
+  padding: 4px 6px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: rgba(0, 0, 0, 0.25);
+}
+.marble-anim-mode {
+  font-size: 11px;
+  color: var(--muted);
+  padding: 4px 0;
+}
+.marble-mini {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 10px;
+  color: var(--muted);
+  min-width: 0;
+}
+.marble-mini input { width: 100%; accent-color: var(--mint); }
 .modes, .chips, .toggles, .row { display: flex; flex-wrap: wrap; gap: 6px; }
 .modes button, .chips button, .toggles button, .row button { width: auto; margin: 0; }
 .modes button.on, .chips button.on, .toggles button.on {

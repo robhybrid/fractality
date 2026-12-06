@@ -23,7 +23,9 @@ struct U {
   bg: vec3f, density: f32,
   size: vec2f, steps: u32, iters: u32,
   shape: u32, mode: u32, gain: f32, floorEps: f32,
-  lodPx: f32,
+  lodPx: f32, _pad0: f32, _pad1: f32, _pad2: f32,
+  shift: vec3f, _pad3: f32,
+  orbit: vec3f, _pad4: f32,
 };
 @group(0) @binding(0) var<uniform> P: U;
 
@@ -144,6 +146,56 @@ fn quat(p: vec3f) -> f32 {
   return 0.5 * log(r) * r / max(dr, 1e-3);
 }
 
+// Marble Marcher KIFS (absolute fold + menger fold + rotations + scale/shift).
+fn marbleDE(p: vec3f) -> f32 {
+  var z = vec4f(p, 1.0);
+  let s1 = sin(P.julia.x);
+  let c1 = cos(P.julia.x);
+  let s2 = sin(P.julia.y);
+  let c2 = cos(P.julia.y);
+  let sc = clamp(P.power, 1.05, 3.0);
+  for (var i = 0u; i < P.iters; i++) {
+    z = vec4f(abs(z.xyz), z.w);
+    z = vec4f(c1 * z.x + s1 * z.y, c1 * z.y - s1 * z.x, z.z, z.w);
+    var a = min(z.x - z.y, 0.0);
+    z.x -= a; z.y += a;
+    a = min(z.x - z.z, 0.0);
+    z.x -= a; z.z += a;
+    a = min(z.y - z.z, 0.0);
+    z.y -= a; z.z += a;
+    z = vec4f(z.x, c2 * z.y + s2 * z.z, c2 * z.z - s2 * z.y, z.w);
+    z *= sc;
+    z += vec4f(P.shift, 0.0);
+  }
+  let q = abs(z.xyz) - vec3f(6.0);
+  return (min(max(q.x, max(q.y, q.z)), 0.0) + length(max(q, vec3f(0.0)))) / max(z.w, 1e-6);
+}
+
+fn marbleOrbit(p: vec3f) -> vec3f {
+  var z = vec4f(p, 1.0);
+  var orbit = vec3f(0.0);
+  let s1 = sin(P.julia.x);
+  let c1 = cos(P.julia.x);
+  let s2 = sin(P.julia.y);
+  let c2 = cos(P.julia.y);
+  let sc = clamp(P.power, 1.05, 3.0);
+  for (var i = 0u; i < P.iters; i++) {
+    z = vec4f(abs(z.xyz), z.w);
+    z = vec4f(c1 * z.x + s1 * z.y, c1 * z.y - s1 * z.x, z.z, z.w);
+    var a = min(z.x - z.y, 0.0);
+    z.x -= a; z.y += a;
+    a = min(z.x - z.z, 0.0);
+    z.x -= a; z.z += a;
+    a = min(z.y - z.z, 0.0);
+    z.y -= a; z.z += a;
+    z = vec4f(z.x, c2 * z.y + s2 * z.z, c2 * z.z - s2 * z.y, z.w);
+    z *= sc;
+    z += vec4f(P.shift, 0.0);
+    orbit = max(orbit, z.xyz * P.orbit);
+  }
+  return orbit;
+}
+
 fn scene(p: vec3f) -> f32 {
   switch P.shape {
     case 0u: { return bulb(p, p, 1.0); }
@@ -152,6 +204,7 @@ fn scene(p: vec3f) -> f32 {
     case 3u: { return tetra(p); }
     case 4u: { return bulb(p, P.julia, 0.0); }
     case 5u: { return quat(p); }
+    case 7u: { return marbleDE(p); }
     default: {
       let t = clamp(P.julia.z, 0.0, 1.0);
       return bulb(p, vec3f(p.x + (P.julia.x - p.x) * t, p.y + (P.julia.y - p.y) * t, p.z * (1.0 - t)), 1.0 - t);
@@ -222,7 +275,15 @@ fn march(@builtin(position) pos: vec4f) -> @location(0) vec4f {
   let spec = select(0.0, pow(max(0.0, -dot(refl, dir)), 28.0), diff > 0.0);
   let rim = pow(1.0 - max(0.0, abs(nv)), 3.0);
   let sky = max(0.0, dot(n, P.up));
-  let light = min(1.0, 0.1 + 0.72 * diff * ao + 0.18 * sky * ao + 0.38 * spec + 0.14 * rim);
+  var light = min(1.0, 0.1 + 0.72 * diff * ao + 0.18 * sky * ao + 0.38 * spec + 0.14 * rim);
+  if (P.shape == 7u && (P.mode == 1u || P.mode == 2u)) {
+    var k = min(1.0, 0.7 * 0.5 * (nL - 1.0) + 1.0);
+    k = max(k, 0.3) * ao;
+    let orbit = saturate(marbleOrbit(p));
+    let lightCol = vec3f(1.0, 0.95, 0.8);
+    let specM = select(0.0, pow(max(0.0, -dot(refl, dir)), 40.0), diff > 0.0);
+    return vec4f(orbit * lightCol * k + lightCol * (specM * 0.25), 2.0);
+  }
   if (P.mode == 1u) { return vec4f(length(p) * 9.0 + marchShade * 14.0, sqrt(light), 0.0, 1.0); }
   if (P.mode == 4u) { return vec4f(-log2(max(t, 1e-12)) * 6.0, sqrt(min(1.0, 0.2 + 0.8 * ao * (0.4 + 0.6 * diff))), 0.0, 1.0); }
   if (P.mode == 2u) {
@@ -250,7 +311,7 @@ fn color(@builtin(position) pos: vec4f) -> @location(0) vec4f {
 }
 `;
 
-export const SHAPE_COUNT = 7;
+export const SHAPE_COUNT = 8;
 
 export async function createRay3d({ powerPreference = "low-power" } = {}) {
   if (typeof navigator === "undefined" || !navigator.gpu) return null;
@@ -299,7 +360,7 @@ export async function createRay3d({ powerPreference = "low-power" } = {}) {
     device.destroy();
     return null;
   }
-  const uniform = device.createBuffer({ size: 160, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+  const uniform = device.createBuffer({ size: 192, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
   const lutTex = device.createTexture({ size: [1024, 1], format: "rgba8unorm", usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
   let marchTex = null;
   let marchGroup = null;
@@ -310,7 +371,7 @@ export async function createRay3d({ powerPreference = "low-power" } = {}) {
   let colorKey = "";
   let lutKey = "";
   let shown = false;
-  const data = new ArrayBuffer(160);
+  const data = new ArrayBuffer(192);
   const f = new Float32Array(data);
   const u = new Uint32Array(data);
 
@@ -360,6 +421,12 @@ export async function createRay3d({ powerPreference = "low-power" } = {}) {
       f[34] = s.gain;
       f[35] = s.floorEps;
       f[36] = s.lodPx || 0;
+      f[40] = s.shift?.[0] || 0;
+      f[41] = s.shift?.[1] || 0;
+      f[42] = s.shift?.[2] || 0;
+      f[44] = s.orbit?.[0] ?? 0.42;
+      f[45] = s.orbit?.[1] ?? 0.38;
+      f[46] = s.orbit?.[2] ?? 0.19;
       device.queue.writeBuffer(uniform, 0, data);
       const enc = device.createCommandEncoder();
       const remarch = key.march !== marchKey;

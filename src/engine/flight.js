@@ -10,9 +10,9 @@ import { RAY_FOCAL, RAY_ITER_CAP, mapScene, sceneRadius } from "./kernel.js";
  * through it and the same input keeps working at any depth.
  */
 
-const BASE_ITERS = [BUDGET.bulbIter, BUDGET.boxIter, BUDGET.mengerIter, BUDGET.tetraIter, BUDGET.juliabulbIter, BUDGET.quatIter, BUDGET.hybridIter];
+const BASE_ITERS = [BUDGET.bulbIter, BUDGET.boxIter, BUDGET.mengerIter, BUDGET.tetraIter, BUDGET.juliabulbIter, BUDGET.quatIter, BUDGET.hybridIter, BUDGET.marbleIter];
 // Extra fractal iterations per halving of the gap to the surface, roughly log(2) / log(per-iteration scale).
-const ITER_RATE = [0.3, 0.3, 0.63, 1, 0.3, 0.35, 0.3];
+const ITER_RATE = [0.3, 0.3, 0.63, 1, 0.3, 0.35, 0.3, 0.55];
 const MAX_PITCH = 1.45;
 
 export function basis(yaw, pitch) {
@@ -66,12 +66,12 @@ export function itersAt(shape, depth) {
   return Math.min(RAY_ITER_CAP[shape] ?? base, base + Math.max(0, depth) * (ITER_RATE[shape] ?? 0.5));
 }
 
-function rawGap(eye, shape, power, iters, jx = 0, jy = 0, jz = 0) {
+function rawGap(eye, shape, power, iters, jx = 0, jy = 0, jz = 0, shift = null) {
   const r = Math.hypot(eye[0], eye[1], eye[2]);
-  const bound = sceneRadius(shape, power);
+  const bound = sceneRadius(shape, power, shift);
   // Far outside the bounding sphere the estimators get loose; the sphere is a safe lower bound there.
   if (r > bound * 1.5) return r - bound;
-  return mapScene(eye[0], eye[1], eye[2], shape | 0, power, Math.round(iters), jx, jy, jz);
+  return mapScene(eye[0], eye[1], eye[2], shape | 0, power, Math.round(iters), jx, jy, jz, shift);
 }
 
 /**
@@ -81,38 +81,38 @@ function rawGap(eye, shape, power, iters, jx = 0, jy = 0, jz = 0) {
  * time and refuses a step that would suddenly put the camera next to new
  * surface, which keeps the detail from running away on dense formulas.
  */
-export function probe(eye, shape, power, homeGap, prev = null, jx = 0, jy = 0, jz = 0) {
+export function probe(eye, shape, power, homeGap, prev = null, jx = 0, jy = 0, jz = 0, shift = null) {
   const base = BASE_ITERS[shape] ?? 5;
   // The tetrahedron splits per sphere from how large it is on screen, so a
   // closer camera must not raise the iteration cap for the whole shape.
   if ((shape | 0) === 3) {
     const iters = RAY_ITER_CAP[3];
-    const gap = rawGap(eye, shape, power, iters, jx, jy, jz);
+    const gap = rawGap(eye, shape, power, iters, jx, jy, jz, shift);
     return { gap: gap > 0 ? gap : 0, iters };
   }
   let iters = prev ?? base;
-  let gap = rawGap(eye, shape, power, iters, jx, jy, jz);
+  let gap = rawGap(eye, shape, power, iters, jx, jy, jz, shift);
   const want = itersAt(shape, depthOf(gap, homeGap));
   if (want >= iters + 0.6 && iters < (RAY_ITER_CAP[shape] ?? base)) {
-    const finer = rawGap(eye, shape, power, iters + 1, jx, jy, jz);
+    const finer = rawGap(eye, shape, power, iters + 1, jx, jy, jz, shift);
     if (finer > gap * 0.75) {
       iters += 1;
       gap = finer;
     }
   } else if (want <= iters - 0.6 && iters > base) {
     iters -= 1;
-    gap = rawGap(eye, shape, power, iters, jx, jy, jz);
+    gap = rawGap(eye, shape, power, iters, jx, jy, jz, shift);
   }
   return { gap: gap > 0 ? gap : 0, iters };
 }
 
-export function gapAt(eye, shape, power, homeGap, iters, jx = 0, jy = 0, jz = 0) {
-  return probe(eye, shape, power, homeGap, iters, jx, jy, jz).gap;
+export function gapAt(eye, shape, power, homeGap, iters, jx = 0, jy = 0, jz = 0, shift = null) {
+  return probe(eye, shape, power, homeGap, iters, jx, jy, jz, shift).gap;
 }
 
-export function baseGap(eye, shape, power, jx = 0, jy = 0, jz = 0) {
+export function baseGap(eye, shape, power, jx = 0, jy = 0, jz = 0, shift = null) {
   const iters = (shape | 0) === 3 ? RAY_ITER_CAP[3] : (BASE_ITERS[shape] ?? 5);
-  return Math.max(1e-3, rawGap(eye, shape, power, iters, jx, jy, jz));
+  return Math.max(1e-3, rawGap(eye, shape, power, iters, jx, jy, jz, shift));
 }
 
 export function depthOf(gap, homeGap) {
@@ -120,8 +120,8 @@ export function depthOf(gap, homeGap) {
 }
 
 /** March one ray on the main thread; returns the hit distance or -1. */
-export function march(eye, dir, shape, power, iters, maxSteps = 300, jx = 0, jy = 0, jz = 0) {
-  const bound = sceneRadius(shape, power);
+export function march(eye, dir, shape, power, iters, maxSteps = 300, jx = 0, jy = 0, jz = 0, shift = null) {
+  const bound = sceneRadius(shape, power, shift);
   const b = eye[0] * dir[0] + eye[1] * dir[1] + eye[2] * dir[2];
   const c = eye[0] ** 2 + eye[1] ** 2 + eye[2] ** 2 - bound * bound;
   const disc = b * b - c;
@@ -130,7 +130,7 @@ export function march(eye, dir, shape, power, iters, maxSteps = 300, jx = 0, jy 
   if (far <= 0) return -1;
   let t = Math.max(0, -b - Math.sqrt(disc));
   for (let i = 0; i < maxSteps && t <= far; i += 1) {
-    const d = mapScene(eye[0] + dir[0] * t, eye[1] + dir[1] * t, eye[2] + dir[2] * t, shape, power, Math.round(iters), jx, jy, jz);
+    const d = mapScene(eye[0] + dir[0] * t, eye[1] + dir[1] * t, eye[2] + dir[2] * t, shape, power, Math.round(iters), jx, jy, jz, shift);
     const eps = Math.max(1e-13, t * 1e-3);
     if (d < eps) return t;
     t += Math.min(0.4, Math.max(eps * 0.5, d * 0.92));
@@ -144,10 +144,10 @@ export function march(eye, dir, shape, power, iters, maxSteps = 300, jx = 0, jy 
  * home view still spins around the middle; close in it is the surface
  * under the screen center.
  */
-export function pivotDistance(eye, yaw, pitch, shape, power, gap, iters, jx = 0, jy = 0, jz = 0) {
+export function pivotDistance(eye, yaw, pitch, shape, power, gap, iters, jx = 0, jy = 0, jz = 0, shift = null) {
   const { forward } = basis(yaw, pitch);
   const toCenter = -(eye[0] * forward[0] + eye[1] * forward[1] + eye[2] * forward[2]);
-  const hit = march(eye, forward, shape, power, iters, 300, jx, jy, jz);
+  const hit = march(eye, forward, shape, power, iters, 300, jx, jy, jz, shift);
   const near = hit > 0 ? hit : Math.max(gap * 2, toCenter);
   const r = Math.hypot(eye[0], eye[1], eye[2]) || 1;
   const s = Math.max(0, Math.min(1, (gap / r - 0.1) / 0.2));
