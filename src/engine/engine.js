@@ -4,8 +4,8 @@ import { COLOR_MODES, FRACTALS, MARBLE_ANIM_KEYS, MODES, PALETTES, PRESETS, SHAD
 import { BeatListener } from "./audio.js";
 import { clamp, cssGradient, fitSize, randomPalette, rasterize, shiftHue, smoothDamp } from "./color.js";
 import { anchorPoint, childOffset, frameInfo, frameKey, frameSpec, renormStep } from "./frames.js";
-import { angles, baseGap, basis, clampPitch, lookCamera, march, probe, orbitEye, pivotDistance, pixelRay, rayDetail, wrapAngle } from "./flight.js";
-import { RAY_FOCAL, setTetraLod } from "./kernel.js";
+import { angles, baseGap, basis, clampPitch, flyStep, lookCamera, lookDelta, march, moveDir, probe, orbitEye, pivotDistance, pixelRay, rayDetail, wrapAngle } from "./flight.js";
+import { RAY_FOCAL, RAY_PARAM_SPECS, rayParamDefaults, setRayParams, setTetraLod } from "./kernel.js";
 import { MovieMaker } from "./movie.js";
 import { Presenter } from "./presenter.js";
 import { clearVector, isVectorShape, paintVector, rasterizeVector } from "./vector.js";
@@ -19,6 +19,11 @@ const SPHERE_PX = [1, 1.5, 2, 3, 4, 6, 8, 12, 16, 24, 36];
 const DEEP_ON = 5e-10;
 const DEEP_OFF = 2e-9;
 const DEEP_MIN = 1e-280;
+/** Held keys that fly the 3D camera: WASD across and along the view, QE down and up, ZC roll. */
+const FLY_CODES = new Set(["KeyW", "KeyA", "KeyS", "KeyD", "KeyQ", "KeyE", "KeyZ", "KeyC"]);
+const FLY_SPEED = 1.2;
+const ROLL_SPEED = 1.5;
+const LOOK_RATE = 0.0035;
 
 export function createEngine(canvas, { onChange }) {
   const renderer = new Presenter(canvas);
@@ -118,6 +123,10 @@ class Engine {
     this.floorDepth = 0;
     this.nextFloor = 0;
     this.deepInfo = null;
+    this.roll = this.rollT = this.vRoll = 0;
+    this.rayParam = [];
+    this.flyKeys = new Set();
+    this.flyVel = [0, 0, 0, 0];
     this.applyHome(FRACTALS[0], true);
     this.renderer.uploadPalette("a", rasterize(this.stops));
     this.renderer.uploadPalette("b", rasterize(this.stops));
@@ -143,6 +152,7 @@ class Engine {
     window.addEventListener("keydown", this.onKey);
     window.addEventListener("keyup", this.onKeyUp);
     this.onBlur = () => {
+      this.flyKeys.clear();
       if (!this.shift) return;
       this.shift = false;
       this.applyZoomHold();
@@ -229,6 +239,7 @@ class Engine {
     if (fractal.family === "ray") {
       this.yaw = home.yaw;
       this.pitch = home.pitch;
+      this.roll = 0;
       this.eye = orbitEye(home.yaw, home.pitch, home.dist);
       this.gapIters = null;
       this.syncFlight();
@@ -270,6 +281,8 @@ class Engine {
     if (Array.isArray(fractal.orbitColor)) this.orbitColor = fractal.orbitColor.slice();
     this.marbleAnim = defaultMarbleAnim();
     this.marbleAnimSpeed = 1;
+    this.rayParam = fractal.family === "ray" ? rayParamDefaults(fractal.formula) : [];
+    this.homeKey = "";
     this.dirty = true;
   }
 
@@ -280,7 +293,7 @@ class Engine {
       cy: this.cy,
       logR: this.logR,
       rotation: this.rotation,
-      ...(f.family === "ray" ? { yaw: this.yawT, pitch: this.pitchT, eye: this.eyeT.slice(), gapIters: this.gapIters } : {}),
+      ...(f.family === "ray" ? { yaw: this.yawT, pitch: this.pitchT, roll: this.rollT, eye: this.eyeT.slice(), gapIters: this.gapIters, rayParam: this.rayParam.slice() } : {}),
       power: this.powerT,
       bail: this.bailT,
       juliaRe: this.juliaReT,
@@ -308,6 +321,9 @@ class Engine {
     const home = this.fractal.home;
     this.yaw = mem.yaw ?? home.yaw ?? 0.5;
     this.pitch = mem.pitch ?? home.pitch ?? 0.3;
+    this.roll = mem.roll ?? 0;
+    this.rayParam = mem.rayParam?.slice() ?? (this.fractal.family === "ray" ? rayParamDefaults(this.fractal.formula) : []);
+    this.homeKey = "";
     this.eye = mem.eye?.slice() ?? (this.fractal.family === "ray" ? orbitEye(this.yaw, this.pitch, home.dist) : null);
     this.gapIters = mem.gapIters ?? null;
     if (this.eye) this.syncFlight();
@@ -343,6 +359,7 @@ class Engine {
       rotation: this.tRot || 0,
       yaw: this.yawT ?? this.yaw,
       pitch: this.pitchT ?? this.pitch,
+      roll: this.rollT ?? this.roll,
       ...(this.fractal.family === "ray"
         ? { eye: (this.eyeT || this.eye).slice(), gap: this.flightGap(this.eyeT || this.eye), gapIters: this.gapIters }
         : {}),
@@ -360,6 +377,7 @@ class Engine {
     if (v.eye) {
       this.yaw = v.yaw;
       this.pitch = v.pitch;
+      this.roll = v.roll || 0;
       this.eye = v.eye.slice();
       this.gapIters = v.gapIters ?? this.gapIters;
       this.syncFlight();
@@ -595,8 +613,9 @@ class Engine {
     this.eyeT = this.eye.slice();
     this.yawT = this.yaw;
     this.pitchT = this.pitch;
+    this.rollT = this.roll;
     this.vEye = [0, 0, 0];
-    this.vYaw = this.vPitch = 0;
+    this.vYaw = this.vPitch = this.vRoll = 0;
   }
 
   julia3() {
@@ -711,9 +730,11 @@ class Engine {
     const f = this.fractal;
     const [jx, jy, jz] = this.julia3();
     const shift = this.shift3();
+    setRayParams(f.formula, this.rayParam);
+    const paramKey = this.rayParam.length ? `:${this.rayParam.map((v) => Math.round(v * 1e4)).join(",")}` : "";
     const lodKey = (f.formula | 0) === 3 ? `:${this.sphereLevel}:${Math.round(this.view?.viewH || 0)}` : "";
     const shiftKey = shift ? `:${shift.map((v) => Math.round(v * 1e3)).join(",")}` : "";
-    const key = `${f.id}:${Math.round(this.power * 1000)}:${Math.round(jx * 1e4)}:${Math.round(jy * 1e4)}:${Math.round(jz * 1e4)}${shiftKey}${lodKey}`;
+    const key = `${f.id}:${Math.round(this.power * 1000)}:${Math.round(jx * 1e4)}:${Math.round(jy * 1e4)}:${Math.round(jz * 1e4)}${shiftKey}${lodKey}${paramKey}`;
     if (this.homeKey !== key) {
       this.homeKey = key;
       this.bindTetra(orbitEye(f.home.yaw, f.home.pitch, f.home.dist));
@@ -729,7 +750,7 @@ class Engine {
   flyAt(x, y, factor) {
     const { w, h } = this.screenSize();
     this.bindTetra(this.eye);
-    const cam = lookCamera(this.eye, this.yaw, this.pitch);
+    const cam = lookCamera(this.eye, this.yaw, this.pitch, this.roll);
     const gap = this.gap ?? this.flightGap();
     if (factor < 1) {
       const k = 1 - factor;
@@ -768,7 +789,7 @@ class Engine {
   /** Eased move along the view direction by a fraction of the gap (negative backs away). */
   flyBy(fraction, x = null, y = null, turn = 0) {
     const gap = this.flightGap(this.eyeT);
-    const cam = lookCamera(this.eyeT, this.yawT, this.pitchT);
+    const cam = lookCamera(this.eyeT, this.yawT, this.pitchT, this.rollT);
     let dir = cam.forward;
     if (x !== null) {
       const { w, h } = this.screenSize();
@@ -799,9 +820,86 @@ class Engine {
     this.eyeT = clampEye(pivot.point.map((v, i) => v - forward[i] * pivot.r));
   }
 
+  flying() {
+    return this.flyKeys.size > 0 || this.flyVel.some((v) => v !== 0);
+  }
+
+  /** Held-key flight in camera space, scaled by the gap so it slows near the surface. Returns true when the camera moved. */
+  tickFly(dt) {
+    if (this.fractal.family !== "ray") {
+      this.flyKeys.clear();
+      this.flyVel.fill(0);
+      return false;
+    }
+    const k = this.flyKeys;
+    const axis = (plus, minus) => (k.has(plus) ? 1 : 0) - (k.has(minus) ? 1 : 0);
+    const want = [axis("KeyD", "KeyA"), axis("KeyE", "KeyQ"), axis("KeyW", "KeyS"), axis("KeyZ", "KeyC")];
+    const len = Math.hypot(want[0], want[1], want[2]);
+    const boost = this.shift ? 3 : 1;
+    const ease = 1 - Math.exp(-10 * dt);
+    for (let i = 0; i < 4; i += 1) {
+      const target = (i < 3 && len > 1 ? want[i] / len : want[i]) * (i < 3 ? boost : 1);
+      this.flyVel[i] += (target - this.flyVel[i]) * ease;
+      if (!target && Math.abs(this.flyVel[i]) < 2e-3) this.flyVel[i] = 0;
+    }
+    let moved = false;
+    const vel = this.flyVel.slice(0, 3);
+    if (vel.some((v) => v !== 0)) {
+      const cam = lookCamera(this.eye, this.yaw, this.pitch, this.roll);
+      const gap = this.gap ?? this.flightGap();
+      const f = this.fractal;
+      const [jx, jy, jz] = this.julia3();
+      const hit = gap > 0 ? march(this.eye, moveDir(cam, vel), f.formula, this.power, this.gapIters, 160, jx, jy, jz, this.shift3()) : -1;
+      const reach = hit > 0 ? hit : hit === -1 ? Infinity : gap;
+      const open = Math.max(gap, this.homeGap || 1);
+      const next = clampEye(flyStep(this.eye, cam, vel, gap, dt, FLY_SPEED, (this.homeGap || 1) * 0.5, reach, open));
+      const delta = next.map((v, i) => v - this.eye[i]);
+      if (delta.some((v) => v !== 0)) {
+        this.eye = next;
+        this.eyeT = clampEye(this.eyeT.map((v, i) => v + delta[i]));
+        this.flyLock = null;
+        this.gap = this.flightGap();
+        moved = true;
+      }
+    }
+    if (this.flyVel[3]) {
+      const turn = this.flyVel[3] * ROLL_SPEED * dt;
+      this.roll += turn;
+      this.rollT += turn;
+      moved = true;
+    }
+    return moved;
+  }
+
+  /** Mouse look: turn the view in place, in screen directions even when rolled. */
+  look(dx, dy) {
+    const d = lookDelta(dx, dy, this.roll);
+    this.yaw -= d.right * LOOK_RATE;
+    this.yawT -= d.right * LOOK_RATE;
+    this.pitch = clampPitch(this.pitch - d.up * LOOK_RATE);
+    this.pitchT = this.pitch;
+    this.vYaw = this.vPitch = 0;
+    this.flyLock = null;
+    this.dirty = true;
+  }
+
+  rayParamsNow() {
+    return this.rayParam.length ? this.rayParam.slice() : rayParamDefaults(this.fractal.formula);
+  }
+
+  setRayParam(index, value) {
+    const spec = RAY_PARAM_SPECS[this.fractal.formula | 0]?.[index];
+    if (!spec || this.fractal.family !== "ray" || !Number.isFinite(value)) return;
+    if (!this.rayParam.length) this.rayParam = rayParamDefaults(this.fractal.formula);
+    this.rayParam[index] = clamp(value, spec.min, spec.max);
+    this.homeKey = "";
+    this.dirty = true;
+    this.publish(true);
+  }
+
   camKey() {
     const q = Math.max(this.gap || 0, BUDGET.minGap) * 2e-4;
-    return `${this.eye.map((v) => Math.round(v / q)).join(",")}:${Math.round(this.yaw * 1e5)}:${Math.round(this.pitch * 1e5)}`;
+    return `${this.eye.map((v) => Math.round(v / q)).join(",")}:${Math.round(this.yaw * 1e5)}:${Math.round(this.pitch * 1e5)}:${Math.round(this.roll * 1e5)}`;
   }
 
   nudgeZoom(event, factor) {
@@ -875,7 +973,7 @@ class Engine {
     const holding = this.buttons.size > 0;
     this.zoomRate += (this.zoomTarget - this.zoomRate) * (1 - Math.exp(-8 * dt));
     if (this.fractal.family === "ray") this.gap = this.flightGap();
-    let geometry = false;
+    let geometry = this.tickFly(dt);
     if (Math.abs(this.zoomRate) > 0.01) {
       this.zoomAt(this.mx, this.my, Math.exp(-this.zoomRate * dt));
       geometry = true;
@@ -903,7 +1001,7 @@ class Engine {
     if (Math.abs(this.extra - this.extraT) > 0.001 && Math.abs(this.vExtra) > 0.0001) geometry = true;
     if (marbleMoved) geometry = true;
     if (geometry) this.dirty = true;
-    const soft = playing || holding || Math.abs(this.zoomRate) > 0.02 || this.breathe || this.marbleAnimating() || this.moving();
+    const soft = playing || holding || this.flying() || Math.abs(this.zoomRate) > 0.02 || this.breathe || this.marbleAnimating() || this.moving();
     if (soft && !this.wasSoft && this.nextFloor && this.anchor) {
       this.deepFloor = Math.max(this.deepFloor, Math.min(BUDGET.maxDeepIter, this.nextFloor));
       this.floorDepth = this.zoomOctaves();
@@ -1081,7 +1179,7 @@ class Engine {
   moving() {
     let flight = 0;
     if (this.fractal.family === "ray" && this.vEye) {
-      flight = Math.abs(this.vYaw) + Math.abs(this.vPitch) + (Math.hypot(...this.vEye) / Math.max(this.gap || 0, BUDGET.minGap)) * 0.02;
+      flight = Math.abs(this.vYaw) + Math.abs(this.vPitch) + Math.abs(this.vRoll) + (Math.hypot(...this.vEye) / Math.max(this.gap || 0, BUDGET.minGap)) * 0.02;
     }
     return Math.abs(this.vCx) + Math.abs(this.vCy) + Math.abs(this.vLogR) + Math.abs(this.vRot) + flight > 0.0004;
   }
@@ -1097,6 +1195,7 @@ class Engine {
     if (this.fractal.family === "ray") {
       [this.yaw, this.vYaw] = step(this.yaw, this.yawT, this.vYaw);
       [this.pitch, this.vPitch] = step(this.pitch, this.pitchT, this.vPitch);
+      [this.roll, this.vRoll] = step(this.roll, this.rollT, this.vRoll);
       const tiny = Math.max(this.gap || 0, BUDGET.minGap) * 1e-5;
       for (let i = 0; i < 3; i += 1) {
         const [next, v] = smoothDamp(this.eye[i], this.eyeT[i], this.vEye[i], smooth, dt);
@@ -1232,6 +1331,7 @@ class Engine {
       juliaIm: this.juliaIm,
       extra: this.extra,
       shift: this.shift3(),
+      rayParams: ray ? this.rayParamsNow() : null,
       orbitColor: (this.fractal.formula | 0) === 7 ? this.orbitColor || this.fractal.orbitColor || null : null,
       prog: this.fractal.prog || null,
       seedPixel: !!this.fractal.seedPixel,
@@ -1247,7 +1347,7 @@ class Engine {
       skipInterior: this.skipInterior,
       ifsPoints: Math.round(BUDGET.maxIfsPoints * quality),
       ifsIters: 18,
-      camera: ray ? lookCamera(this.eye, this.yaw, this.pitch) : null,
+      camera: ray ? lookCamera(this.eye, this.yaw, this.pitch, this.roll) : null,
       camKey: ray ? this.camKey() : "",
       gap: ray ? this.gap ?? 0 : 0,
       frame: this.frameData,
@@ -1515,6 +1615,8 @@ class Engine {
       zoomLog10: this.zoomLog10(),
       yaw: this.yaw || 0,
       pitch: this.pitch || 0,
+      roll: wrapAngle(this.roll || 0),
+      rayParams: f.family === "ray" ? (RAY_PARAM_SPECS[f.formula | 0] || []).map((spec, i) => ({ ...spec, value: this.rayParam[i] ?? spec.value })) : [],
       dist: this.eye ? Math.hypot(...this.eye) : 0,
       gap: f.family === "ray" ? this.gap || 0 : 0,
       fractals: FRACTALS.map((item, index) => ({ index, name: item.name, hotkey: item.hotkey || "" })),
@@ -1530,6 +1632,7 @@ class Engine {
   }
 
   onKeyUp(event) {
+    this.flyKeys.delete(event.code);
     if (event.key !== "Shift") return;
     this.shift = false;
     this.applyZoomHold();
@@ -1538,6 +1641,7 @@ class Engine {
   /** Left-button zoom follows the mode. In Zoom, Shift backs out instead of diving in. */
   applyZoomHold() {
     if (this.buttons.has(2) || this.alt) this.zoomTarget = BUDGET.zoomOut;
+    else if (this.buttons.has(0) && this.mode === "zoom" && this.drag === "look" && !this.lookFly) this.zoomTarget = 0;
     else if (this.buttons.has(0) && this.mode === "zoom") this.zoomTarget = this.shift ? BUDGET.zoomOut : BUDGET.zoomIn;
     else if (this.buttons.has(0) && this.mode === "zoomout") this.zoomTarget = BUDGET.zoomOut;
     else this.zoomTarget = 0;
@@ -1554,6 +1658,12 @@ class Engine {
     if (this.movie.exporting) {
       if (key === "Escape") this.movie.cancelExport();
       if (key !== "h" && key !== "H") return;
+    }
+    if (this.fractal.family === "ray" && FLY_CODES.has(event.code) && !event.metaKey && !event.ctrlKey && !event.altKey) {
+      event.preventDefault();
+      if (!this.flyKeys.size && this.movie.playing) this.movie.stop();
+      this.flyKeys.add(event.code);
+      return;
     }
     if (key.startsWith("Arrow") || key === " ") event.preventDefault();
     if (event.repeat && !["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "-", "=", "+", "_"].includes(key)) return;
@@ -1951,7 +2061,10 @@ class Engine {
     if (this.fractal.family === "ray") {
       this.yawT = this.yaw + wrapAngle(home.yaw - this.yaw);
       this.pitchT = home.pitch;
+      this.rollT = this.roll + wrapAngle(-this.roll);
       this.eyeT = orbitEye(this.yawT, home.pitch, home.dist);
+      this.rayParam = rayParamDefaults(this.fractal.formula);
+      this.homeKey = "";
     } else {
       [this.tcx, this.tcy] = this.relative(home.x, home.y);
       this.tLogR = Math.log(home.r);
@@ -1990,6 +2103,7 @@ class Engine {
     if (spot.yaw != null && this.fractal.family === "ray") {
       this.yaw = spot.yaw;
       this.pitch = spot.pitch ?? this.pitch;
+      this.roll = 0;
       this.eye = orbitEye(this.yaw, this.pitch, spot.dist ?? this.fractal.home.dist);
       this.syncFlight();
       this.gap = this.flightGap();
@@ -2078,7 +2192,19 @@ class Engine {
       this.drag = "pan";
       if (this.fractal.family === "ray") this.pivot = this.orbitPivot(this.eye, this.yaw, this.pitch);
     }
-    else if (this.mode === "zoom") this.zoomTarget = reverseZoom ? BUDGET.zoomOut : BUDGET.zoomIn;
+    else if (this.mode === "zoom" && this.fractal.family === "ray" && !reverseZoom) {
+      // A drag looks around; holding still flies toward the cursor.
+      this.drag = "look";
+      this.lookFrom = { x: this.mx, y: this.my };
+      this.lookMoved = false;
+      this.lookFly = false;
+      clearTimeout(this.lookTimer);
+      this.lookTimer = setTimeout(() => {
+        if (this.drag !== "look" || this.lookMoved || !this.buttons.has(0)) return;
+        this.lookFly = true;
+        this.applyZoomHold();
+      }, 220);
+    } else if (this.mode === "zoom") this.zoomTarget = reverseZoom ? BUDGET.zoomOut : BUDGET.zoomIn;
     else if (this.mode === "zoomout") this.zoomTarget = BUDGET.zoomOut;
     else {
       this.drag = this.mode;
@@ -2243,11 +2369,15 @@ class Engine {
     this.mx = x;
     this.my = y;
     if (!this.drag) return;
-    if (this.drag === "pan") {
+    if (this.drag === "look") {
+      if (!this.lookMoved && Math.hypot(x - this.lookFrom.x, y - this.lookFrom.y) > 4) this.lookMoved = true;
+      if (this.lookMoved) this.look(dx, dy);
+    } else if (this.drag === "pan") {
       if (this.fractal.family === "ray") {
         const pivot = this.pivot || (this.pivot = this.orbitPivot(this.eye, this.yaw, this.pitch));
-        this.yaw += dx * 0.005;
-        this.pitch = clampPitch(this.pitch - dy * 0.004);
+        const d = lookDelta(dx, dy, this.roll);
+        this.yaw += d.right * 0.005;
+        this.pitch = clampPitch(this.pitch + d.up * 0.004);
         const { forward } = basis(this.yaw, this.pitch);
         this.eye = pivot.point.map((v, i) => v - forward[i] * pivot.r);
         this.syncFlight();
@@ -2277,6 +2407,8 @@ class Engine {
     }
     this.buttons.delete(event.button);
     if (!this.buttons.size) {
+      clearTimeout(this.lookTimer);
+      this.lookFly = false;
       this.zoomTarget = 0;
       this.drag = null;
       this.pivot = null;

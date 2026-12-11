@@ -201,6 +201,7 @@ export function buildTracks(keys) {
     rotation: track((k) => k.view.rotation || 0, sameFractal, true),
     yaw: track((k) => k.view.yaw || 0, sameFractal, true),
     pitch: track((k) => k.view.pitch || 0),
+    roll: track((k) => k.view.roll || 0, sameFractal, true),
     gap: track((k) => Math.log(k.view.gap || 1)),
     power: track((k) => k.params.power),
     bailout: track((k) => Math.log(k.params.bailout)),
@@ -229,6 +230,12 @@ function poseOfKey(key, phase = key.color.phase) {
     segment: 0,
     u: 0,
   };
+}
+
+function mixParams(a, b, u) {
+  if (!Array.isArray(a)) return a ?? null;
+  if (!Array.isArray(b) || b.length !== a.length) return a.slice();
+  return a.map((v, i) => v + (b[i] - v) * u);
 }
 
 /** The interpolated state at time t (seconds) along the keyframes. */
@@ -275,10 +282,11 @@ export function samplePose(keys, t, tracks = buildTracks(keys)) {
     juliaRe: ev(tracks.juliaRe),
     juliaIm: ev(tracks.juliaIm),
     extra: ev(tracks.extra),
+    rayParams: mixParams(a.params.rayParams, b.params.rayParams, eased),
   };
   pose.iter = { autoIter: u >= 1 ? b.iter.autoIter : a.iter.autoIter, iterBias: ev(tracks.iterBias) };
   if (a.family === "ray") {
-    pose.view = { ...pose.view, yaw: ev(tracks.yaw), pitch: ev(tracks.pitch), eye: flyEye(a.view, b.view, tracks.gap.values[i], tracks.gap.values[i + 1], ev(tracks.gap), eased) };
+    pose.view = { ...pose.view, yaw: ev(tracks.yaw), pitch: ev(tracks.pitch), roll: ev(tracks.roll), eye: flyEye(a.view, b.view, tracks.gap.values[i], tracks.gap.values[i + 1], ev(tracks.gap), eased) };
     return pose;
   }
   const deep = (b.view.frame?.length || 0) > (a.view.frame?.length || 0) ? b : a;
@@ -355,7 +363,7 @@ export class MovieMaker {
       family: f.family,
       frameKind: f.frame || null,
       view: e.captureView(),
-      params: { power: e.powerT, bailout: e.bailT, juliaRe: e.juliaReT, juliaIm: e.juliaImT, extra: e.extraT },
+      params: { power: e.powerT, bailout: e.bailT, juliaRe: e.juliaReT, juliaIm: e.juliaImT, extra: e.extraT, rayParams: e.rayParam?.slice() || null },
       iter: { autoIter: e.autoIter, iterBias: e.iterBias },
       color: {
         phase: e.phase - Math.floor(e.phase),
@@ -521,6 +529,7 @@ export class MovieMaker {
     e.juliaRe = e.juliaReT = p.juliaRe;
     e.juliaIm = e.juliaImT = p.juliaIm;
     e.extra = e.extraT = p.extra;
+    if (Array.isArray(p.rayParams)) e.rayParam = p.rayParams.slice();
     e.vPower = e.vBail = e.vJr = e.vJi = e.vExtra = 0;
     e.breathe = false;
     e.autoIter = pose.iter.autoIter;

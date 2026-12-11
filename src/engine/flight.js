@@ -15,21 +15,72 @@ const BASE_ITERS = [BUDGET.bulbIter, BUDGET.boxIter, BUDGET.mengerIter, BUDGET.t
 const ITER_RATE = [0.3, 0.3, 0.63, 1, 0.3, 0.35, 0.3, 0.55];
 const MAX_PITCH = 1.45;
 
-export function basis(yaw, pitch) {
+/** Camera axes. Roll turns right and up about forward, so forward depends on yaw and pitch only. */
+export function basis(yaw, pitch, roll = 0) {
   const cp = Math.cos(pitch);
   const sp = Math.sin(pitch);
   const forward = [-cp * Math.sin(yaw), -sp, -cp * Math.cos(yaw)];
-  const right = [Math.cos(yaw), 0, -Math.sin(yaw)];
-  const up = [
-    right[1] * forward[2] - right[2] * forward[1],
-    right[2] * forward[0] - right[0] * forward[2],
-    right[0] * forward[1] - right[1] * forward[0],
+  const level = [Math.cos(yaw), 0, -Math.sin(yaw)];
+  const levelUp = [
+    level[1] * forward[2] - level[2] * forward[1],
+    level[2] * forward[0] - level[0] * forward[2],
+    level[0] * forward[1] - level[1] * forward[0],
   ];
-  return { forward, right, up };
+  if (!roll) return { forward, right: level, up: levelUp };
+  const c = Math.cos(roll);
+  const s = Math.sin(roll);
+  return {
+    forward,
+    right: level.map((v, i) => c * v + s * levelUp[i]),
+    up: levelUp.map((v, i) => c * v - s * level[i]),
+  };
 }
 
-export function lookCamera(eye, yaw, pitch) {
-  return { eye: eye.slice(), ...basis(yaw, pitch) };
+export function lookCamera(eye, yaw, pitch, roll = 0) {
+  return { eye: eye.slice(), ...basis(yaw, pitch, roll) };
+}
+
+/**
+ * A screen-space drag (x right, y down) as yaw and pitch changes for a camera
+ * rolled by `roll`, so dragging right always turns the view toward screen right.
+ */
+export function lookDelta(dx, dy, roll = 0) {
+  const c = Math.cos(roll);
+  const s = Math.sin(roll);
+  return { right: dx * c + dy * s, up: dx * s - dy * c };
+}
+
+/** World direction of a camera-space move [right, up, forward]. */
+export function moveDir(cam, move) {
+  const d = [0, 1, 2].map((i) => cam.right[i] * move[0] + cam.up[i] * move[1] + cam.forward[i] * move[2]);
+  const len = Math.hypot(d[0], d[1], d[2]) || 1;
+  return d.map((v) => v / len);
+}
+
+/**
+ * One frame of free flight. `move` is camera-space [right, up, forward]; its
+ * length scales the speed. `reach` is how far the travel line runs before it
+ * meets the surface: Infinity when the line leaves the shape clear, and the
+ * gap (a lower bound on the distance to the surface in every direction) when
+ * nothing better is known. Speed is `speed` times half the reach per second,
+ * never less than the gap, and one step never covers more than half the
+ * reach, so the camera slows as it nears what it flies at and never crosses
+ * it. A clear line moves at the `open` scale. Inside the surface (gap 0) the
+ * camera moves at `escape` per second to get out.
+ */
+export function flyStep(eye, cam, move, gap, dt, speed = 1.2, escape = 0.05, reach = gap, open = gap * 3) {
+  const len = Math.hypot(move[0], move[1], move[2]);
+  if (!(len > 1e-6) || !(dt > 0)) return eye;
+  const dir = moveDir(cam, move);
+  let dist;
+  if (!(gap > 0)) dist = escape * dt * len;
+  else {
+    const g = Math.max(gap, BUDGET.minGap);
+    const clear = !Number.isFinite(reach);
+    const room = clear ? Math.max(g, open) : Math.max(g, reach);
+    dist = Math.min(Math.max(g, room * 0.5) * speed * dt * len, clear ? room : room * 0.5);
+  }
+  return eye.map((v, i) => v + dir[i] * dist);
 }
 
 /** Where the old orbit camera sat: `dist` from the origin, looking at it. */
@@ -119,7 +170,7 @@ export function depthOf(gap, homeGap) {
   return Math.max(0, Math.log2(homeGap / Math.max(gap, BUDGET.minGap)));
 }
 
-/** March one ray on the main thread; returns the hit distance or -1. */
+/** March one ray on the main thread; returns the hit distance, -1 when the ray leaves the shape clear, or -2 when it runs out of steps. */
 export function march(eye, dir, shape, power, iters, maxSteps = 300, jx = 0, jy = 0, jz = 0, shift = null) {
   const bound = sceneRadius(shape, power, shift);
   const b = eye[0] * dir[0] + eye[1] * dir[1] + eye[2] * dir[2];
@@ -135,7 +186,7 @@ export function march(eye, dir, shape, power, iters, maxSteps = 300, jx = 0, jy 
     if (d < eps) return t;
     t += Math.min(0.4, Math.max(eps * 0.5, d * 0.92));
   }
-  return -1;
+  return t > far ? -1 : -2;
 }
 
 /**

@@ -121,7 +121,7 @@ function clip(text, keep = 18) {
 }
 
 function coordsText(snap) {
-  if (snap.family === "ray") return `yaw ${snap.yaw.toFixed(2)} · pitch ${snap.pitch.toFixed(2)} · dist ${snap.dist.toFixed(2)}`;
+  if (snap.family === "ray") return `yaw ${snap.yaw.toFixed(2)} · pitch ${snap.pitch.toFixed(2)} · roll ${(snap.roll || 0).toFixed(2)} · dist ${snap.dist.toFixed(2)}`;
   if (snap.frameDepth) return `depth ${snap.frameDepth} · zoom ${zoomText(snap.zoomLog10)}`;
   if (snap.center) {
     const [re, im] = snap.center;
@@ -492,13 +492,15 @@ export function Controls({ snap, engine }) {
                 ? "Drag to orbit, pinch or hold to fly toward the surface, double tap to hop closer."
                 : "Drag to pan, pinch to zoom and twist to rotate, hold to dive, double tap to zoom in."
               : snap.family === "ray"
-              ? snap.mode === "zoom"
-                ? "Hold to fly toward the surface. Shift flies back out. Right-click backs away."
-                : snap.name.includes("Julia") || snap.name.includes("Hybrid") || snap.name.includes("Quaternion")
-                ? "Hold to fly toward the surface. C or Julia mode sets the constant; Extra blends or sets the third component. Shift-drag orbits."
-                : snap.id === "marble"
-                ? "Hold to fly toward the surface. Animate Angle Z/X with cyclic spin, or wave scale and offsets. N cycles levels."
-                : "Hold to fly toward the surface under the cursor. Right-click backs away. Shift-drag or arrows orbit. R returns home."
+              ? `WASD flies, Q and E drop and rise, Z and C roll, Shift goes faster. Moves shrink as you near the surface. ${
+                  snap.mode === "zoom"
+                    ? "Drag to look, hold still to fly toward the cursor. Right-click backs away."
+                    : snap.name.includes("Julia") || snap.name.includes("Hybrid") || snap.name.includes("Quaternion")
+                    ? "Julia mode sets the constant; Extra blends or sets the third component. Shift-drag orbits."
+                    : snap.id === "marble"
+                    ? "Animate Angle Z/X with cyclic spin, or wave scale and offsets. N cycles levels."
+                    : "Shift-drag or arrows orbit. R returns home."
+                }`
               : snap.backend === "SVG"
                 ? "Vector geometry — crisp at every zoom. Hold to zoom; Shift zooms out."
                 : snap.mode === "zoom"
@@ -558,6 +560,19 @@ export function Controls({ snap, engine }) {
           {snap.extraLabel ? (
             <Slider label={snap.extraLabel} min={snap.extraRange[0]} max={snap.extraRange[1]} step={0.01} value={snap.extra} onChange={(v) => engine.setExtra(v)} />
           ) : null}
+          {snap.family === "ray"
+            ? (snap.rayParams || []).map((param, index) => (
+                <Slider
+                  key={`${snap.id}-${param.id}`}
+                  label={param.label}
+                  min={param.min}
+                  max={param.max}
+                  step={param.step}
+                  value={param.value}
+                  onChange={(v) => engine.setRayParam(index, v)}
+                />
+              ))
+            : null}
           {snap.id === "marble" && snap.fracShift ? <MarbleParams snap={snap} engine={engine} /> : null}
           <Slider label="Detail" min={0.45} max={1} step={0.01} value={snap.detail} onChange={(v) => engine.setDetail(v)} />
 
@@ -674,14 +689,18 @@ export function Controls({ snap, engine }) {
               <li><kbd>[</kbd><kbd>]</kbd> cycle fractal</li>
               <li><kbd>,</kbd><kbd>.</kbd> palettes</li>
               <li><kbd>wheel</kbd> palette speed</li>
-              <li><kbd>Z</kbd> hold zoom</li>
+              <li><kbd>Z</kbd> hold zoom in 2D</li>
               <li><kbd>arrows</kbd> pan</li>
+              <li><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> fly in 3D</li>
+              <li><kbd>Q</kbd><kbd>E</kbd> down, up in 3D</li>
+              <li><kbd>Z</kbd><kbd>C</kbd> roll in 3D</li>
+              <li><kbd>drag</kbd> look in 3D</li>
               <li><kbd>-</kbd><kbd>=</kbd> zoom</li>
               <li><kbd>J</kbd> Julia of this point</li>
               <li><kbd>N</kbd> next place</li>
               <li><kbd>Space</kbd> pause</li>
               <li><kbd>F</kbd> fullscreen</li>
-              <li><kbd>S</kbd> save png</li>
+              <li><kbd>S</kbd> save png in 2D</li>
               <li><kbd>\</kbd> random gradient</li>
               <li><kbd>`</kbd> cycle gradient mode</li>
               <li><kbd>shift</kbd> arrows edit stops</li>
