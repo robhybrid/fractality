@@ -4,7 +4,7 @@ import { fitSize } from "./color.js";
 import { applyDistance, paintDistance, storeDistance } from "./distance.js";
 import { contTransfer } from "./deep.js";
 import { DeepReference } from "./deepRef.js";
-import { createBuffer, fillAll, fillRows, shadeLevels, RAY_FOCAL, RAY_ITER_CAP, SHADE_MODES, sceneRadius } from "./kernel.js";
+import { createBuffer, fillAll, fillRows, shadeLevels, RAY_FOCAL, RAY_ITER_CAP, SHADE_MODES, rayParamDefaults, sceneRadius, setRayParams } from "./kernel.js";
 import { blendOverlay, buildLut, interiorColor, paint } from "./shade.js";
 
 function q(n, places) {
@@ -28,7 +28,7 @@ function paramKey(s) {
     s.expr || "",
     s.overlayOn ? 1 : 0,
     s.deep ? "deep" : "",
-    s.family === "ray" ? `${s.camKey}:${s.steps}:${s.rayIters}:${s.shade3d || ""}:${q(s.spherePx || 0, 2)}` : "",
+    s.family === "ray" ? `${s.camKey}:${s.steps}:${s.rayIters}:${s.shade3d || ""}:${q(s.spherePx || 0, 2)}:${(s.rayParams || []).map((v) => q(v, 5)).join(",")}` : "",
   ].join(":");
 }
 
@@ -1038,6 +1038,8 @@ export class Presenter {
     const shape = input.formula | 0;
     const mode = Math.max(0, SHADE_MODES.indexOf(input.shade3d || "glow"));
     const eyeLen = Math.hypot(...cam.eye);
+    const rayParams = input.rayParams?.length ? input.rayParams : rayParamDefaults(shape);
+    setRayParams(shape, rayParams);
     const s = {
       camera: cam,
       focal: RAY_FOCAL,
@@ -1059,8 +1061,9 @@ export class Presenter {
       gain: input.exposure || 1,
       shift: input.shift || [0, 0, 0],
       orbit: input.orbitColor || [0.42, 0.38, 0.19],
+      rayParams,
     };
-    const march = `${input.camKey}:${s.steps}:${s.iters}:${s.lodPx}:${mode}:${shape}:${q(s.power, 4)}:${s.julia.map((v) => q(v, 5)).join(",")}:${s.shift.map((v) => q(v, 4)).join(",")}:${w}x${h}`;
+    const march = `${input.camKey}:${rayParams.map((v) => q(v, 5)).join(",")}:${s.steps}:${s.iters}:${s.lodPx}:${mode}:${shape}:${q(s.power, 4)}:${s.julia.map((v) => q(v, 5)).join(",")}:${s.shift.map((v) => q(v, 4)).join(",")}:${w}x${h}`;
     const color = `${lutKey}:${Math.floor((phase - Math.floor(phase)) * 1024)}:${q(s.density, 5)}:${interior}:${gain}`;
     if (this.job) {
       this.job = null;

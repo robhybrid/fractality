@@ -26,6 +26,7 @@ struct U {
   lodPx: f32, _pad0: f32, _pad1: f32, _pad2: f32,
   shift: vec3f, _pad3: f32,
   orbit: vec3f, _pad4: f32,
+  rp: vec4f,
 };
 @group(0) @binding(0) var<uniform> P: U;
 
@@ -38,6 +39,8 @@ fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
 `;
 
 const MARCH = /* wgsl */ `
+// Ray-param layout per shape: bulbs (theta, phi phase), box (min radius, fold limit),
+// menger (hole, crop), tetra (scale, offset), quat (w slice).
 fn bulb(p: vec3f, c: vec3f, grow: f32) -> f32 {
   var z = p;
   var dr = 1.0;
@@ -47,8 +50,8 @@ fn bulb(p: vec3f, c: vec3f, grow: f32) -> f32 {
     r = length(z);
     if (r >= 2.0) { break; }
     if (r > 0.0001) {
-      let theta = acos(clamp(z.z / r, -1.0, 1.0)) * pw;
-      let phi = atan2(z.y, z.x) * pw;
+      let theta = acos(clamp(z.z / r, -1.0, 1.0)) * pw + P.rp.x;
+      let phi = atan2(z.y, z.x) * pw + P.rp.y;
       let rp = pow(r, pw - 1.0);
       dr = rp * pw * dr + grow;
       let zr = rp * r;
@@ -62,12 +65,14 @@ fn mbox(p: vec3f) -> f32 {
   var z = p;
   var dr = 1.0;
   let s = P.power;
+  let lim = P.rp.y;
+  let min2 = P.rp.x * P.rp.x;
   for (var i = 0u; i < P.iters; i++) {
-    z = clamp(z, vec3f(-1.0), vec3f(1.0)) * 2.0 - z;
+    z = clamp(z, vec3f(-lim), vec3f(lim)) * 2.0 - z;
     let r2 = dot(z, z);
-    if (r2 < 0.25) {
-      z *= 4.0;
-      dr *= 4.0;
+    if (r2 < min2) {
+      z /= min2;
+      dr /= min2;
     } else if (r2 < 1.0) {
       z /= r2;
       dr /= r2;
@@ -84,14 +89,14 @@ fn sdBox(p: vec3f, b: f32) -> f32 {
 }
 
 fn menger(p: vec3f) -> f32 {
-  var d = sdBox(p, 1.05);
+  var d = sdBox(p, P.rp.y);
   var s = 1.0;
   for (var i = 0u; i < P.iters; i++) {
     var a = (p * s) % vec3f(2.0) - vec3f(1.0);
     a = select(a, a + vec3f(2.0), a < vec3f(-1.0));
     s *= 3.0;
     let r = abs(vec3f(1.0) - 3.0 * abs(a));
-    let c = (min(max(r.x, r.y), min(max(r.y, r.z), max(r.z, r.x))) - 1.0) / s;
+    let c = (min(max(r.x, r.y), min(max(r.y, r.z), max(r.z, r.x))) - (2.0 - P.rp.x)) / s;
     d = max(d, c);
   }
   return d;
@@ -101,6 +106,8 @@ fn tetra(p: vec3f) -> f32 {
   var z = p;
   var eye = P.eye;
   var scale = 1.0;
+  let k = P.rp.x;
+  let sh = vec3f(P.rp.y * (k - 1.0));
   let lod = P.lodPx >= 1.0;
   let focalH = P.size.y * P.focal;
   let minPx = max(P.lodPx, 1.0);
@@ -125,15 +132,15 @@ fn tetra(p: vec3f) -> f32 {
       z = vec3f(z.x, -z.z, -z.y);
       if (lod) { eye = vec3f(eye.x, -eye.z, -eye.y); }
     }
-    z = z * 2.0 - vec3f(1.0);
-    if (lod) { eye = eye * 2.0 - vec3f(1.0); }
-    scale *= 2.0;
+    z = z * k - sh;
+    if (lod) { eye = eye * k - sh; }
+    scale *= k;
   }
   return (length(z) - 1.45) / scale;
 }
 
 fn quat(p: vec3f) -> f32 {
-  var q = vec4f(p, 0.0);
+  var q = vec4f(p, P.rp.x);
   var dr = 1.0;
   var r2 = 0.0;
   for (var i = 0u; i < P.iters; i++) {
@@ -360,7 +367,7 @@ export async function createRay3d({ powerPreference = "low-power" } = {}) {
     device.destroy();
     return null;
   }
-  const uniform = device.createBuffer({ size: 192, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+  const uniform = device.createBuffer({ size: 208, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
   const lutTex = device.createTexture({ size: [1024, 1], format: "rgba8unorm", usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
   let marchTex = null;
   let marchGroup = null;
@@ -371,7 +378,7 @@ export async function createRay3d({ powerPreference = "low-power" } = {}) {
   let colorKey = "";
   let lutKey = "";
   let shown = false;
-  const data = new ArrayBuffer(192);
+  const data = new ArrayBuffer(208);
   const f = new Float32Array(data);
   const u = new Uint32Array(data);
 
@@ -427,6 +434,7 @@ export async function createRay3d({ powerPreference = "low-power" } = {}) {
       f[44] = s.orbit?.[0] ?? 0.42;
       f[45] = s.orbit?.[1] ?? 0.38;
       f[46] = s.orbit?.[2] ?? 0.19;
+      f.set([0, 1, 2, 3].map((i) => s.rayParams?.[i] ?? 0), 48);
       device.queue.writeBuffer(uniform, 0, data);
       const enc = device.createCommandEncoder();
       const remarch = key.march !== marchKey;

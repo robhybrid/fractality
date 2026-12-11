@@ -921,6 +921,56 @@ export const RAY_FOCAL = 1.35;
 export const RAY_ITER_CAP = [12, 18, 12, 24, 12, 24, 12, 16];
 
 /**
+ * Shape parameters for the ray-marched formulas, by formula index. The
+ * defaults reproduce the classic shapes exactly. Marble Marcher (7) has its
+ * own fold controls and takes none here.
+ */
+const BULB_PARAMS = [
+  { id: "theta", label: "Theta phase", min: -3.14159, max: 3.14159, step: 0.01, value: 0 },
+  { id: "phi", label: "Phi phase", min: -3.14159, max: 3.14159, step: 0.01, value: 0 },
+];
+export const RAY_PARAM_SPECS = [
+  BULB_PARAMS,
+  [
+    { id: "minRadius", label: "Min radius", min: 0.05, max: 1, step: 0.01, value: 0.5 },
+    { id: "foldLimit", label: "Fold limit", min: 0.25, max: 2, step: 0.01, value: 1 },
+  ],
+  [
+    { id: "hole", label: "Hole size", min: 0.4, max: 1.7, step: 0.01, value: 1 },
+    { id: "crop", label: "Crop", min: 0.2, max: 1.05, step: 0.01, value: 1.05 },
+  ],
+  [
+    { id: "scale", label: "Scale", min: 1.5, max: 3, step: 0.01, value: 2 },
+    { id: "offset", label: "Offset", min: 0.5, max: 1.5, step: 0.01, value: 1 },
+  ],
+  BULB_PARAMS,
+  [{ id: "w", label: "W slice", min: -1, max: 1, step: 0.01, value: 0 }],
+  BULB_PARAMS,
+  [],
+];
+
+export function rayParamDefaults(shape) {
+  return (RAY_PARAM_SPECS[shape | 0] || []).map((spec) => spec.value);
+}
+
+const rayParams = RAY_PARAM_SPECS.map((_, shape) => rayParamDefaults(shape));
+
+/** Sets one formula's shape parameters; missing or non-finite entries fall back to the defaults. */
+export function setRayParams(shape, values) {
+  const specs = RAY_PARAM_SPECS[shape | 0];
+  if (!specs) return;
+  const out = rayParams[shape | 0];
+  for (let i = 0; i < specs.length; i += 1) {
+    const v = values?.[i];
+    out[i] = Number.isFinite(v) ? Math.max(specs[i].min, Math.min(specs[i].max, v)) : specs[i].value;
+  }
+}
+
+export function getRayParams(shape) {
+  return (rayParams[shape | 0] || []).slice();
+}
+
+/**
  * Screen-space split for the Sierpinski tetrahedron. A sphere is replaced by
  * its four children only while its diameter covers at least `minPx` pixels
  * from `eye`. `minPx` is never below 1, so the drawing never gets finer than
@@ -946,8 +996,10 @@ export function sceneRadius(shape, power, shift = null) {
   if (shape === 0 || shape === 4 || shape === 6) return 2;
   if (shape === 1) {
     const s = Math.abs(power);
-    return s > 1.15 ? Math.min(12, (2 * (s + 1)) / (s - 1)) : 12;
+    const limit = Math.max(1, rayParams[1][1]);
+    return (s > 1.15 ? Math.min(12, (2 * (s + 1)) / (s - 1)) : 12) * limit;
   }
+  if (shape === 3) return 2.6 * Math.max(1, rayParams[3][1]);
   if (shape === 2) return 1.9;
   if (shape === 5) return 2.8;
   if (shape === 7) {
@@ -969,6 +1021,7 @@ function fillRay(buf, state, y0, y1) {
   const steps = Math.max(6, Math.min(72, state.steps | 0 || 12));
   const shape = state.formula | 0;
   const iters = Math.max(3, Math.min(RAY_ITER_CAP[shape] || 5, state.rayIters | 0 || 4));
+  setRayParams(shape, state.rayParams);
   if (shape === 3) setTetraLod(cam.eye, Math.max(1, h) * RAY_FOCAL, state.spherePx || 1);
   else setTetraLod(null);
   const power = state.power || 8;
@@ -1204,18 +1257,19 @@ function shadeMarble(buf, idx, mode, de, px, py, pz, dx, dy, dz, eps, march, L, 
 }
 
 export function mapScene(x, y, z, shape, power, iters, jx = 0, jy = 0, jz = 0, shift = null) {
-  if (shape === 0) return mapBulb(x, y, z, power, iters, x, y, z, 1);
-  if (shape === 1) return mapBox(x, y, z, power, iters);
-  if (shape === 2) return mapMenger(x, y, z, iters);
-  if (shape === 3) return mapTetra(x, y, z, iters);
-  if (shape === 4) return mapBulb(x, y, z, power, iters, jx, jy, jz, 0);
-  if (shape === 5) return mapQuat(x, y, z, iters, jx, jy, jz);
+  const rp = rayParams[shape] || rayParams[3];
+  if (shape === 0) return mapBulb(x, y, z, power, iters, x, y, z, 1, rp[0], rp[1]);
+  if (shape === 1) return mapBox(x, y, z, power, iters, rp[0], rp[1]);
+  if (shape === 2) return mapMenger(x, y, z, iters, rp[0], rp[1]);
+  if (shape === 3) return mapTetra(x, y, z, iters, rp[0], rp[1]);
+  if (shape === 4) return mapBulb(x, y, z, power, iters, jx, jy, jz, 0, rp[0], rp[1]);
+  if (shape === 5) return mapQuat(x, y, z, iters, jx, jy, jz, rp[0]);
   if (shape === 6) {
     const t = Math.max(0, Math.min(1, jz));
-    return mapBulb(x, y, z, power, iters, x + (jx - x) * t, y + (jy - y) * t, z * (1 - t), 1 - t);
+    return mapBulb(x, y, z, power, iters, x + (jx - x) * t, y + (jy - y) * t, z * (1 - t), 1 - t, rp[0], rp[1]);
   }
   if (shape === 7) return mapMarble(x, y, z, power, iters, jx, jy, shift).d;
-  return mapTetra(x, y, z, iters);
+  return mapTetra(x, y, z, iters, rayParams[3][0], rayParams[3][1]);
 }
 
 /**
@@ -1290,16 +1344,17 @@ export function mapMarble(px, py, pz, scale, iters, ang1, ang2, shift = null, or
  * Mandelbulb / Juliabulb: z → z^p + c. Mandelbulb uses c = position; Juliabulb a fixed c.
  * `grow` is dc/dp: 1 when c follows the position (Mandelbulb), 0 for a fixed c (Julia).
  */
-function mapBulb(px, py, pz, power, iters, cx, cy, cz, grow) {
+function mapBulb(px, py, pz, power, iters, cx, cy, cz, grow, thetaPhase = 0, phiPhase = 0) {
   let zx = px;
   let zy = py;
   let zz = pz;
   let dr = 1;
   let r = 0;
   const p = Math.max(2, Math.min(10, power));
+  const fast = p === 8 && !thetaPhase && !phiPhase;
   for (let i = 0; i < iters && r < 2; i += 1) {
     r = Math.sqrt(zx * zx + zy * zy + zz * zz);
-    if (r > 0.0001 && r < 2 && p === 8) {
+    if (r > 0.0001 && r < 2 && fast) {
       // Power 8 by three angle doublings, with no inverse trig.
       let ct = Math.max(-1, Math.min(1, zz / r));
       let st = Math.sqrt(1 - ct * ct);
@@ -1322,8 +1377,8 @@ function mapBulb(px, py, pz, power, iters, cx, cy, cz, grow) {
       zy = zr * st * sf + cy;
       zz = zr * ct + cz;
     } else if (r > 0.0001 && r < 2) {
-      const theta = Math.acos(Math.max(-1, Math.min(1, zz / r))) * p;
-      const phi = Math.atan2(zy, zx) * p;
+      const theta = Math.acos(Math.max(-1, Math.min(1, zz / r))) * p + thetaPhase;
+      const phi = Math.atan2(zy, zx) * p + phiPhase;
       const rp = r ** (p - 1);
       dr = rp * p * dr + grow;
       const zr = rp * r;
@@ -1337,11 +1392,11 @@ function mapBulb(px, py, pz, power, iters, cx, cy, cz, grow) {
 }
 
 /** Classic quaternion Julia set q² + c, sliced at w = 0. */
-function mapQuat(px, py, pz, iters, jx, jy, jz) {
+function mapQuat(px, py, pz, iters, jx, jy, jz, w0 = 0) {
   let x = px;
   let y = py;
   let z = pz;
-  let w = 0;
+  let w = w0;
   let dr = 1;
   let r2 = 0;
   for (let i = 0; i < iters; i += 1) {
@@ -1363,21 +1418,23 @@ function mapQuat(px, py, pz, iters, jx, jy, jz) {
   return (0.5 * Math.log(r) * r) / Math.max(dr, 1e-3);
 }
 
-function mapBox(px, py, pz, scale, iters) {
+function mapBox(px, py, pz, scale, iters, minRadius = 0.5, limit = 1) {
   let zx = px;
   let zy = py;
   let zz = pz;
   let dr = 1;
+  const min2 = minRadius * minRadius;
+  const boost = 1 / min2;
   for (let i = 0; i < iters; i += 1) {
-    zx = Math.min(1, Math.max(-1, zx)) * 2 - zx;
-    zy = Math.min(1, Math.max(-1, zy)) * 2 - zy;
-    zz = Math.min(1, Math.max(-1, zz)) * 2 - zz;
+    zx = Math.min(limit, Math.max(-limit, zx)) * 2 - zx;
+    zy = Math.min(limit, Math.max(-limit, zy)) * 2 - zy;
+    zz = Math.min(limit, Math.max(-limit, zz)) * 2 - zz;
     const r2 = zx * zx + zy * zy + zz * zz;
-    if (r2 < 0.25) {
-      zx *= 4;
-      zy *= 4;
-      zz *= 4;
-      dr *= 4;
+    if (r2 < min2) {
+      zx *= boost;
+      zy *= boost;
+      zz *= boost;
+      dr *= boost;
     } else if (r2 < 1) {
       const inv = 1 / r2;
       zx *= inv;
@@ -1393,8 +1450,8 @@ function mapBox(px, py, pz, scale, iters) {
   return Math.hypot(zx, zy, zz) / Math.max(Math.abs(dr), 1e-4);
 }
 
-function mapMenger(px, py, pz, iters) {
-  const dBox = sdBox(px, py, pz, 1.05);
+function mapMenger(px, py, pz, iters, hole = 1, crop = 1.05) {
+  const dBox = sdBox(px, py, pz, crop);
   let d = dBox;
   let s = 1;
   const n = iters;
@@ -1409,7 +1466,7 @@ function mapMenger(px, py, pz, iters) {
     const rx = Math.abs(1 - 3 * Math.abs(ax));
     const ry = Math.abs(1 - 3 * Math.abs(ay));
     const rz = Math.abs(1 - 3 * Math.abs(az));
-    const c = (Math.min(Math.max(rx, ry), Math.min(Math.max(ry, rz), Math.max(rz, rx))) - 1) / s;
+    const c = (Math.min(Math.max(rx, ry), Math.min(Math.max(ry, rz), Math.max(rz, rx))) - (2 - hole)) / s;
     d = Math.max(d, c);
   }
   return d;
@@ -1425,7 +1482,8 @@ function sdBox(x, y, z, b) {
   return Math.hypot(mx, my, mz) + Math.min(Math.max(qx, qy, qz), 0);
 }
 
-function mapTetra(px, py, pz, iters) {
+function mapTetra(px, py, pz, iters, k = 2, offset = 1) {
+  const shift = offset * (k - 1);
   let x = px;
   let y = py;
   let z = pz;
@@ -1477,15 +1535,15 @@ function mapTetra(px, py, pz, iters) {
         ey = et;
       }
     }
-    x = x * 2 - 1;
-    y = y * 2 - 1;
-    z = z * 2 - 1;
+    x = x * k - shift;
+    y = y * k - shift;
+    z = z * k - shift;
     if (lod) {
-      ex = ex * 2 - 1;
-      ey = ey * 2 - 1;
-      ez = ez * 2 - 1;
+      ex = ex * k - shift;
+      ey = ey * k - shift;
+      ez = ez * k - shift;
     }
-    scale *= 2;
+    scale *= k;
   }
   return (Math.hypot(x, y, z) - 1.45) / scale;
 }
