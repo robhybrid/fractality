@@ -140,9 +140,34 @@ h1 { margin: 2px 0 0; font-size: 26px; font-weight: 620; letter-spacing: -0.03em
   background: rgba(255, 255, 255, 0.04);
   border-radius: 10px;
 }
-.slider span { display: flex; justify-content: space-between; }
-.slider b { color: var(--ink); font-weight: 560; }
-.slider input { width: 100%; accent-color: var(--mint); }
+.slider span { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.slider b { display: inline-flex; align-items: center; color: var(--ink); font-weight: 560; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.slider input[type="range"] { width: 100%; accent-color: var(--mint); }
+.slider .slider-value {
+  box-sizing: content-box;
+  min-width: 2ch;
+  max-width: 22ch;
+  margin: -2px 0;
+  padding: 1px 3px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: right;
+  cursor: text;
+  -moz-appearance: textfield;
+  appearance: textfield;
+}
+.slider .slider-value:focus {
+  outline: none;
+  border-color: var(--mint);
+  background: rgba(0, 0, 0, 0.35);
+  -moz-appearance: auto;
+  appearance: auto;
+}
+.slider .slider-value:not(:focus)::-webkit-inner-spin-button,
+.slider .slider-value:not(:focus)::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
 .slider.disabled { opacity: 0.55; }
 .check { display: flex; gap: 8px; align-items: center; }
 .marble-params { margin: 8px 0 4px; }
