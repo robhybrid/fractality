@@ -1,20 +1,93 @@
 import { useEffect, useRef, useState } from "react";
 import { MoviePanel } from "./MoviePanel.jsx";
+import { nudge, placesOf, stepOf } from "./numberField.js";
 
-function Slider({ label, min, max, step, value, onChange, disabled, format }) {
+const identity = (v) => v;
+
+/**
+ * A range slider whose readout is also a number field. `toField`/`fromField`
+ * map between the slider's value and the number you type (Iterations slides in
+ * log2 but types as a count); `places` sets the resting readout's decimals.
+ */
+function Slider({ label, min, max, step, value, onChange, disabled, toField = identity, fromField = identity, places, prefix, suffix }) {
   const [local, setLocal] = useState(value);
+  const [text, setText] = useState(null);
   const dragging = useRef(false);
+  const typed = useRef(null);
+  const before = useRef(value);
   useEffect(() => {
     if (!dragging.current) setLocal(value);
   }, [value]);
+
+  const resting = () => {
+    if (typed.current && typed.current.value === local) return typed.current.text;
+    const shown = toField(local);
+    return Number.isFinite(shown) ? shown.toFixed(places ?? placesOf(step)) : "";
+  };
+  const shown = text ?? resting();
+
+  const apply = (next) => {
+    setText(next);
+    if (next.trim() === "") return;
+    const v = fromField(Number(next));
+    if (!Number.isFinite(v)) return;
+    typed.current = { text: next, value: v };
+    setLocal(v);
+    onChange(v);
+  };
+
   return (
-    <label className={disabled ? "slider disabled" : "slider"}>
+    <div className={disabled ? "slider disabled" : "slider"}>
       <span>
         {label}
-        <b>{format ? format(local) : Number(local).toFixed(2)}</b>
+        <b>
+          {prefix}
+          <input
+            type="number"
+            className="slider-value"
+            inputMode="decimal"
+            step={stepOf(shown)}
+            value={shown}
+            disabled={disabled}
+            aria-label={`${label} value`}
+            style={{ width: `calc(${Math.max(2, shown.length)}ch + ${text === null ? 2 : 20}px)` }}
+            onFocus={(event) => {
+              before.current = local;
+              setText(resting());
+              event.currentTarget.select();
+            }}
+            onBlur={() => setText(null)}
+            onKeyDown={(event) => {
+              if (event.key === "ArrowUp" || event.key === "ArrowDown") {
+                event.preventDefault();
+                const next = nudge(shown, event.key === "ArrowUp" ? 1 : -1);
+                if (next !== null) apply(next);
+              } else if (event.key === "Enter") {
+                event.currentTarget.blur();
+              } else if (event.key === "Escape") {
+                event.preventDefault();
+                typed.current = null;
+                setLocal(before.current);
+                onChange(before.current);
+                event.currentTarget.blur();
+              }
+            }}
+            onChange={(event) => {
+              const raw = event.target.value;
+              // Spinner clicks arrive without an inputType; redo them on the digits so "1.29" steps to "1.30".
+              if (!event.nativeEvent.inputType && raw !== "" && shown !== "" && Number(raw) !== Number(shown)) {
+                const next = nudge(shown, Number(raw) > Number(shown) ? 1 : -1);
+                if (next !== null) return apply(next);
+              }
+              apply(raw);
+            }}
+          />
+          {suffix}
+        </b>
       </span>
       <input
         type="range"
+        aria-label={label}
         min={min}
         max={max}
         step={step}
@@ -28,11 +101,12 @@ function Slider({ label, min, max, step, value, onChange, disabled, format }) {
         }}
         onChange={(event) => {
           const next = Number(event.target.value);
+          typed.current = null;
           setLocal(next);
           onChange(next);
         }}
       />
-    </label>
+    </div>
   );
 }
 
@@ -85,7 +159,7 @@ function MarbleParams({ snap, engine }) {
         max={3}
         step={0.01}
         value={snap.marbleAnimSpeed ?? 1}
-        format={(v) => `${Number(v).toFixed(2)}×`}
+        suffix="×"
         onChange={(v) => engine.setMarbleAnimSpeed(v)}
       />
       {keys.map((item) => {
@@ -449,7 +523,11 @@ export function Controls({ snap, engine }) {
               max={3}
               step={0.05}
               value={Math.log2(snap.iterMul || 1)}
-              format={(v) => `×${(2 ** v).toFixed(2)} · ${snap.iters}`}
+              toField={(v) => 2 ** v}
+              fromField={Math.log2}
+              places={2}
+              prefix="×"
+              suffix={` · ${snap.iters}`}
               onChange={(v) => engine.setIterMul(2 ** v)}
             />
           ) : (
@@ -459,7 +537,9 @@ export function Controls({ snap, engine }) {
               max={Math.log2(snap.maxIter || 400)}
               step={0.01}
               value={Math.log2(Math.max(24, snap.iterBias))}
-              format={(v) => String(Math.round(2 ** v))}
+              toField={(v) => 2 ** v}
+              fromField={Math.log2}
+              places={0}
               onChange={(v) => engine.setIterBias(Math.round(2 ** v))}
             />
           )}
@@ -472,7 +552,7 @@ export function Controls({ snap, engine }) {
           <Slider label="Palette speed" min={-2} max={2} step={0.01} value={snap.paletteSpeed} onChange={(v) => engine.setPaletteSpeed(v)} />
           <Slider label="Color density" min={0.004} max={0.2} step={0.001} value={snap.density} onChange={(v) => engine.setDensity(v)} />
           {snap.controls?.rotation === false ? null : <Slider label="Rotation" min={-3.14} max={3.14} step={0.01} value={snap.rotation} onChange={(v) => engine.setRotation(v)} />}
-          {snap.controls?.bailout === false ? null : <Slider label="Bailout" min={4} max={512} step={1} value={snap.bailout} format={(v) => String(Math.round(v))} onChange={(v) => engine.setBailout(v)} />}
+          {snap.controls?.bailout === false ? null : <Slider label="Bailout" min={4} max={512} step={1} value={snap.bailout} onChange={(v) => engine.setBailout(v)} />}
           {snap.usesJulia && snap.id !== "marble" ? <JuliaPad snap={snap} engine={engine} /> : null}
           {snap.controls?.overlay ? <OverlayField snap={snap} engine={engine} /> : null}
           {snap.extraLabel ? (
