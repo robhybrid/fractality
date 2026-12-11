@@ -859,7 +859,11 @@ export class Presenter {
         this.ctx.setTransform(1, 0, 0, 1, 0, 0);
         this.ctx.drawImage(glp.canvas, 0, 0);
       }
-      if (!ok || glp.lost) this.dropGlPresent();
+      if (!ok || glp.lost) {
+        // The 2D canvas under the overlay has not been painted while the overlay was up; paint it this frame.
+        this.dropGlPresent();
+        return false;
+      }
       return true;
     } catch {
       this.dropGlPresent();
