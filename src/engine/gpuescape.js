@@ -236,7 +236,8 @@ export function createGpuEscape() {
   }
   const quad = gl.createBuffer();
   gl.bindBuffer(gl.ARRAY_BUFFER, quad);
-  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+  // A quad exactly over the viewport: an oversized triangle relies on clipping, which some mobile GPUs get wrong (a missing wedge at the top right).
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
   gl.enableVertexAttribArray(0);
   gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
   gl.disable(gl.DITHER);
@@ -322,7 +323,7 @@ export function createGpuEscape() {
       gl.uniform1f(locs.uOrbitN, orbitN);
       gl.uniform2f(locs.uOrbitSize, ORBIT_W, orbitRows);
     }
-    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     gl.flush();
   }
 

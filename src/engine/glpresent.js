@@ -154,7 +154,8 @@ export function createGlPresent() {
   const maxTex = gl.getParameter(gl.MAX_TEXTURE_SIZE);
   const quad = gl.createBuffer();
   gl.bindBuffer(gl.ARRAY_BUFFER, quad);
-  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+  // A quad exactly over the viewport: an oversized triangle relies on clipping, which some mobile GPUs get wrong (a missing wedge at the top right).
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
   gl.enableVertexAttribArray(0);
   gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
   gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
@@ -190,7 +191,7 @@ export function createGlPresent() {
     gl.uniform1f(color.locs.uPhase, ((phase - Math.floor(phase)) * LUT_SIZE) | 0);
     gl.uniform3fv(color.locs.uInterior, rgb(interior));
     gl.viewport(0, 0, bw, bh);
-    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
   }
 
   return {
@@ -257,7 +258,7 @@ export function createGlPresent() {
         gl.uniform3f(present.locs.uRowY, -b / det, a / det, (b * e - a * f) / det);
         gl.uniform3fv(present.locs.uBg, bg.map((v) => v / 255));
         gl.viewport(0, 0, W, H);
-        gl.drawArrays(gl.TRIANGLES, 0, 3);
+        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
       }
       if (hidden) {
         canvas.style.visibility = "";

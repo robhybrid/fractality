@@ -126,7 +126,8 @@ export function createGpu() {
   if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) return null;
   const buffer = gl.createBuffer();
   gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
-  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+  // A quad exactly over the viewport: an oversized triangle relies on clipping, which some mobile GPUs get wrong (a missing wedge at the top right).
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
   gl.enableVertexAttribArray(0);
   gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
   const fbo = gl.createFramebuffer();
@@ -165,7 +166,7 @@ export function createGpu() {
       gl.uniform1i(locs.uFormula, state.formula | 0);
       gl.uniform1i(locs.uMaxIter, Math.max(1, Math.min(48, state.iters | 0)));
       gl.uniform1i(locs.uSkip, state.skipInterior ? 1 : 0);
-      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
       const pixels = new Uint8Array(w * h * 4);
       gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
       buf.source = 0;
